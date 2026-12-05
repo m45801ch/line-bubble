@@ -54,19 +54,19 @@ class MessageNotificationListenerService : NotificationListenerService() {
         if (sbn == null) return
         val app = applicationContext as? LinePreviewApp ?: return
         val source = AppSource.fromPackageName(sbn.packageName) ?: return
-
         val effectiveRankingMap = rankingMap ?: runCatching { currentRanking }.getOrNull()
-        val capturedSoundUri = NotificationContentExtractor.extractSoundUri(sbn, effectiveRankingMap)
-        if (capturedSoundUri != null) {
-            serviceScope.launch {
+
+        serviceScope.launch {
+            val prefs = app.preferencesRepository.preferencesFlow.first()
+            if (!prefs.masterEnabled) return@launch
+
+            val capturedSoundUri = NotificationContentExtractor.extractSoundUri(sbn, effectiveRankingMap)
+            if (capturedSoundUri != null) {
                 app.preferencesRepository.setCapturedOriginalSoundUri(source, capturedSoundUri.toString())
             }
-        }
 
-        // Handle group summary notifications separately when replacing original notifications
-        if ((sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) {
-            serviceScope.launch {
-                val prefs = app.preferencesRepository.preferencesFlow.first()
+            // Handle group summary notifications separately when replacing original notifications
+            if ((sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) {
                 val sourceEnabled = when (source) {
                     AppSource.LINE -> prefs.captureLineEnabled
                     AppSource.LINE_WORKS -> prefs.captureLineWorksEnabled
@@ -75,37 +75,34 @@ class MessageNotificationListenerService : NotificationListenerService() {
                 if (sourceEnabled && shouldCancelOriginal && app.previewNotificationManager.hasPostNotificationPermission()) {
                     cancelSummaryIfNoChildren(sbn)
                 }
+                return@launch
             }
-            return
-        }
 
-        val extracted = NotificationContentExtractor.extract(sbn) ?: return
-        val conversationKey = MessageRepository.buildConversationKey(
-            source = extracted.source,
-            senderName = extracted.senderName,
-        )
+            val extracted = NotificationContentExtractor.extract(sbn) ?: return@launch
+            val conversationKey = MessageRepository.buildConversationKey(
+                source = extracted.source,
+                senderName = extracted.senderName,
+            )
 
-        // Store the original PendingIntent & avatar immediately so tapping goes directly to chat
-        val directChatIntent = sbn.notification.contentIntent
-            ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) sbn.notification.bubbleMetadata?.intent else null
-        app.pendingIntentStore.put(conversationKey, directChatIntent)
-        val avatarBitmap = NotificationContentExtractor.extractAvatarBitmap(
-            context = applicationContext,
-            notification = sbn.notification,
-        )
-        app.avatarStore.put(conversationKey, avatarBitmap)
+            // Store the original PendingIntent & avatar immediately so tapping goes directly to chat
+            val directChatIntent = sbn.notification.contentIntent
+                ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) sbn.notification.bubbleMetadata?.intent else null
+            app.pendingIntentStore.put(conversationKey, directChatIntent)
+            val avatarBitmap = NotificationContentExtractor.extractAvatarBitmap(
+                context = applicationContext,
+                notification = sbn.notification,
+            )
+            app.avatarStore.put(conversationKey, avatarBitmap)
 
-        val wakeLock = runCatching {
-            val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "linepreview:notif_dispatch")?.apply {
-                setReferenceCounted(false)
-                acquire(10_000L)
-            }
-        }.getOrNull()
+            val wakeLock = runCatching {
+                val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "linepreview:notif_dispatch")?.apply {
+                    setReferenceCounted(false)
+                    acquire(10_000L)
+                }
+            }.getOrNull()
 
-        serviceScope.launch {
             try {
-                val prefs = app.preferencesRepository.preferencesFlow.first()
                 app.messageRepository.purgeExpiredMessages(prefs.historyRetentionHours)
 
                 val sourceEnabled = when (extracted.source) {
@@ -119,11 +116,8 @@ class MessageNotificationListenerService : NotificationListenerService() {
                     payloads = extracted.payloads,
                 )
 
-                // Check per-chat enhanced notification setting
                 val chatEnhancedEnabled = app.messageRepository.isEnhancedNotificationEnabled(conversationKey)
-                if (!chatEnhancedEnabled) {
-                    return@launch
-                }
+                if (!chatEnhancedEnabled) return@launch
 
                 val hasUnread = inserted.isNotEmpty() ||
                     app.messageRepository.getRecentUnreadMessagesForNotification(conversationKey, limit = 1).isNotEmpty()
@@ -148,7 +142,6 @@ class MessageNotificationListenerService : NotificationListenerService() {
                         )
                     }
 
-                    // Replace LINE / LINE WORKS original notification only when not keeping original
                     if (prefs.replaceOriginalNotification && !prefs.keepOriginalNotification && stackedPosted) {
                         cancelOriginalAndOrphanSummary(sbn)
                     }
@@ -221,6 +214,8 @@ class MessageNotificationListenerService : NotificationListenerService() {
         val active = runCatching { activeNotifications }.getOrNull() ?: return
         val rankingMap = runCatching { currentRanking }.getOrNull()
         serviceScope.launch {
+            val prefs = app.preferencesRepository.preferencesFlow.first()
+            if (!prefs.masterEnabled) return@launch
             for (sbn in active) {
                 val source = AppSource.fromPackageName(sbn.packageName) ?: continue
                 val soundUri = NotificationContentExtractor.extractSoundUri(sbn, rankingMap)
