@@ -859,7 +859,7 @@ private fun LeftAppDrawerContent(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "純本機運作 • 已儲存 ${uiState.totalMessageCount} / ${uiState.maxRetentionCount} 則",
+                    text = "V${BuildConfig.VERSION_NAME} • 純本機運作 • 已儲存 ${uiState.totalMessageCount} / ${uiState.maxRetentionCount} 則",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
