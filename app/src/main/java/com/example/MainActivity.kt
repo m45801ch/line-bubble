@@ -372,6 +372,7 @@ fun LinePreviewRoot(
                                         onRequestNotificationAccess = openListenerSettings,
                                         onRequestPostNotification = requestPostNotifications,
                                         onTriggerSampleBursts = viewModel::triggerBothTestBursts,
+                                        onToggleMasterEnabled = viewModel::setMasterEnabled,
                                         modifier = Modifier
                                             .weight(1f)
                                             .fillMaxHeight(),
@@ -652,6 +653,7 @@ fun LinePreviewRoot(
                                 onRequestNotificationAccess = openListenerSettings,
                                 onRequestPostNotification = requestPostNotifications,
                                 onTriggerSampleBursts = viewModel::triggerBothTestBursts,
+                                onToggleMasterEnabled = viewModel::setMasterEnabled,
                             )
                         }
 

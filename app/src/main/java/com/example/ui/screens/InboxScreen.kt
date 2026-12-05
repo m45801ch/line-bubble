@@ -49,6 +49,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -96,6 +97,7 @@ fun InboxScreen(
     onRequestNotificationAccess: () -> Unit,
     onRequestPostNotification: () -> Unit,
     onTriggerSampleBursts: () -> Unit,
+    onToggleMasterEnabled: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val brand = LocalBrandColors.current
@@ -156,6 +158,66 @@ fun InboxScreen(
                 currentCount = uiState.totalMessageCount,
                 maxCount = uiState.maxRetentionCount,
             )
+        }
+
+        val masterEnabled = uiState.preferences.masterEnabled
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .testTag("master_switch_card"),
+            color = if (masterEnabled) {
+                MaterialTheme.colorScheme.surfaceVariant
+            } else {
+                MaterialTheme.colorScheme.errorContainer
+            },
+            contentColor = if (masterEnabled) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.onErrorContainer
+            },
+            shape = RoundedCornerShape(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = if (masterEnabled) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = if (masterEnabled) "App 總開關：運作中" else "App 總開關：已停用",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (masterEnabled) {
+                            "接收 LINE / LINE WORKS 訊息並顯示通知與氣泡"
+                        } else {
+                            "不接收新訊息、不顯示通知與氣泡；歷史訊息仍可瀏覽"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (!masterEnabled) {
+                        Text(
+                            text = "系統通知存取權仍開啟，但 App 已停止處理",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+                Switch(
+                    checked = masterEnabled,
+                    onCheckedChange = onToggleMasterEnabled,
+                    modifier = Modifier.testTag("master_switch"),
+                )
+            }
         }
 
         // Search Bar
@@ -296,6 +358,7 @@ fun InboxScreen(
                             onFilterChange(SourceFilter.ALL)
                         },
                         onTriggerSampleBursts = onTriggerSampleBursts,
+                        masterEnabled = uiState.preferences.masterEnabled,
                     )
                 }
             } else {
@@ -731,6 +794,7 @@ private fun InboxEmptyState(
     isFilteredOrSearching: Boolean,
     onResetFilters: () -> Unit,
     onTriggerSampleBursts: () -> Unit,
+    masterEnabled: Boolean,
 ) {
     val brand = LocalBrandColors.current
 
@@ -825,6 +889,7 @@ private fun InboxEmptyState(
 
                 Button(
                     onClick = onTriggerSampleBursts,
+                    enabled = masterEnabled,
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
