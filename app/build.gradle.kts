@@ -1,4 +1,19 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
+
+// Version numbers live in the repository root's version.properties. They can be
+// overridden per build with -PappVersionName=... / -PappVersionCode=... so that
+// scripts/build-apk.ps1 can pass a freshly read value (configuration-cache safe).
+val versionProperties = Properties().apply {
+  val file = rootProject.file("version.properties")
+  if (file.exists()) file.inputStream().use { load(it) }
+}
+val appVersionName: String =
+  providers.gradleProperty("appVersionName").orNull
+    ?: versionProperties.getProperty("versionName", "0.01")
+val appVersionCode: Int =
+  (providers.gradleProperty("appVersionCode").orNull
+    ?: versionProperties.getProperty("versionCode", "1")).toInt()
 
 plugins {
   alias(libs.plugins.android.application)
@@ -16,8 +31,8 @@ android {
     applicationId = "com.aistudio.linepreview.kxrqmw"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = appVersionCode
+    versionName = appVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
