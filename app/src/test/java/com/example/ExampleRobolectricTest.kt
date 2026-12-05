@@ -649,4 +649,16 @@ class ExampleRobolectricTest {
         assertEquals(142.5f, displayed!!.offsetXDp, 0.01f)
         assertEquals(318.0f, displayed.offsetYDp, 0.01f)
     }
+
+    @Test
+    fun masterSwitchPreferenceDefaultsOnAndPersists() = runTest {
+        assertEquals(true, com.example.data.UserPreferences().masterEnabled)
+
+        val prefsRepo = PreferencesRepository(context)
+        prefsRepo.setMasterEnabled(false)
+        assertEquals(false, prefsRepo.preferencesFlow.first().masterEnabled)
+
+        prefsRepo.setMasterEnabled(true)
+        assertEquals(true, prefsRepo.preferencesFlow.first().masterEnabled)
+    }
 }

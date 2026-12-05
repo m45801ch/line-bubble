@@ -26,6 +26,7 @@ enum class ReplaceSoundMode {
 }
 
 data class UserPreferences(
+    val masterEnabled: Boolean = true,
     val captureLineEnabled: Boolean = true,
     val captureLineWorksEnabled: Boolean = true,
     val showStackedNotificationEnabled: Boolean = true,
@@ -44,6 +45,7 @@ data class UserPreferences(
 class PreferencesRepository(private val context: Context) {
 
     private object Keys {
+        val MASTER_ENABLED = booleanPreferencesKey("master_enabled")
         val CAPTURE_LINE = booleanPreferencesKey("capture_line_enabled")
         val CAPTURE_LINE_WORKS = booleanPreferencesKey("capture_line_works_enabled")
         val SHOW_STACKED_NOTIFICATION = booleanPreferencesKey("show_stacked_notification_enabled")
@@ -88,6 +90,7 @@ class PreferencesRepository(private val context: Context) {
         val keepOriginal = prefs[Keys.KEEP_ORIGINAL_NOTIFICATION] ?: !replaceOriginal
 
         UserPreferences(
+            masterEnabled = prefs[Keys.MASTER_ENABLED] ?: true,
             captureLineEnabled = prefs[Keys.CAPTURE_LINE] ?: true,
             captureLineWorksEnabled = prefs[Keys.CAPTURE_LINE_WORKS] ?: true,
             showStackedNotificationEnabled = prefs[Keys.SHOW_STACKED_NOTIFICATION] ?: true,
@@ -123,6 +126,10 @@ class PreferencesRepository(private val context: Context) {
                 lastPositionYDp = prefs[Keys.BUBBLE_LAST_POS_Y_DP],
             ),
         )
+    }
+
+    suspend fun setMasterEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.MASTER_ENABLED] = enabled }
     }
 
     suspend fun setCaptureLineEnabled(enabled: Boolean) {
