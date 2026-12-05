@@ -369,6 +369,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setMasterEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setMasterEnabled(enabled)
+            if (!enabled) {
+                previewNotificationManager.cancelAllPreviews()
+                bubbleController.dismissAllBubbles()
+            }
+        }
+    }
+
+    private suspend fun isMasterEnabled(): Boolean =
+        preferencesRepository.preferencesFlow.first().masterEnabled
+
     fun setBubbleEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setBubbleEnabled(enabled)
@@ -465,27 +478,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun triggerLineTestBurst() {
-        viewModelScope.launch { testMessageSimulator.sendStationSampleBurst(triggerBubble = true) }
+        viewModelScope.launch {
+            if (!isMasterEnabled()) return@launch
+            testMessageSimulator.sendStationSampleBurst(triggerBubble = true)
+        }
     }
 
     fun triggerLineWorksTestBurst() {
-        viewModelScope.launch { testMessageSimulator.sendLineWorksSampleBurst(triggerBubble = true) }
+        viewModelScope.launch {
+            if (!isMasterEnabled()) return@launch
+            testMessageSimulator.sendLineWorksSampleBurst(triggerBubble = true)
+        }
     }
 
     fun triggerBothTestBursts() {
         viewModelScope.launch {
+            if (!isMasterEnabled()) return@launch
             testMessageSimulator.sendMultiSenderBubbleTest()
         }
     }
 
     fun triggerBubbleTestPopup() {
         viewModelScope.launch {
+            if (!isMasterEnabled()) return@launch
             testMessageSimulator.sendStationSampleBurst(triggerBubble = true)
         }
     }
 
     fun triggerMultiSenderBubbleTest() {
         viewModelScope.launch {
+            if (!isMasterEnabled()) return@launch
             testMessageSimulator.sendMultiSenderBubbleTest()
         }
     }
