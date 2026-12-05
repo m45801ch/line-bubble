@@ -25,6 +25,9 @@ interface MessageDao {
     @Query("SELECT * FROM message_records WHERE conversationKey = :conversationKey AND isRead = 0 ORDER BY timestamp DESC, id DESC LIMIT :limit")
     suspend fun getUnreadMessagesForConversation(conversationKey: String, limit: Int = 12): List<MessageRecord>
 
+    @Query("SELECT COUNT(*) FROM message_records WHERE conversationKey = :conversationKey AND isRead = 0")
+    suspend fun getUnreadCountForConversation(conversationKey: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(records: List<MessageRecord>)
 

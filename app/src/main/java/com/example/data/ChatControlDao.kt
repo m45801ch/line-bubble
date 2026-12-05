@@ -17,6 +17,9 @@ interface ChatControlDao {
     @Query("SELECT * FROM chat_controls WHERE conversationKey = :conversationKey LIMIT 1")
     suspend fun getControl(conversationKey: String): ChatControlEntity?
 
+    @Query("SELECT * FROM chat_controls WHERE source = :source AND isGroupChat = 1 ORDER BY updatedAt DESC")
+    suspend fun getGroupControlsBySource(source: AppSource): List<ChatControlEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(control: ChatControlEntity)
 

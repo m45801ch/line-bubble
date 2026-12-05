@@ -15,34 +15,51 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BubbleChart
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
@@ -73,13 +91,16 @@ import com.example.data.ReplaceSoundMode
 import com.example.service.FloatingBubbleOverlayController
 import com.example.service.LaunchChatResult
 import com.example.service.PreviewNotificationManager
+import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
+import com.example.ui.components.HelpIconButton
 import com.example.ui.components.InAppFloatingBubblesLayer
 import com.example.ui.screens.BubbleSettingsScreen
 import com.example.ui.screens.ConversationDetailScreen
 import com.example.ui.screens.InboxScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.LinePreviewTheme
+import com.example.ui.theme.MonoCounterStyle
 import kotlinx.coroutines.launch
 
 private const val ROUTE_INBOX = "inbox"
@@ -133,6 +154,7 @@ fun LinePreviewRoot(
     val inAppBubbles by viewModel.inAppBubbles.collectAsStateWithLifecycle()
     val bubbleFeedback by viewModel.bubbleFeedback.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -244,7 +266,7 @@ fun LinePreviewRoot(
         }
     }
 
-    val handleOpenExternalChat: (String, com.example.data.AppSource, String) -> Unit =
+    val handleOpenExternalChat: (String, AppSource, String) -> Unit =
         { key, source, pkg ->
             when (val result = viewModel.openExternalChat(context, key, source, pkg)) {
                 LaunchChatResult.OpenedDirectChat -> Unit
@@ -260,6 +282,11 @@ fun LinePreviewRoot(
                 }
             }
         }
+
+    val openLeftDrawer = {
+        scope.launch { drawerState.open() }
+        Unit
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -278,257 +305,250 @@ fun LinePreviewRoot(
                     }
                 }
 
-                if (currentTab != ROUTE_INBOX) {
-                    BackHandler { currentTab = ROUTE_INBOX }
+                BackHandler(enabled = drawerState.isOpen) {
+                    scope.launch { drawerState.close() }
+                }
+                BackHandler(enabled = !drawerState.isOpen && currentTab != ROUTE_INBOX) {
+                    currentTab = ROUTE_INBOX
                 }
 
-                Scaffold(
-                    contentWindowInsets = WindowInsets.safeDrawing,
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                ) { innerPadding ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding),
-                    ) {
-                        NavigationRail {
-                            NavigationRailItem(
-                                selected = currentTab == ROUTE_INBOX,
-                                onClick = { currentTab = ROUTE_INBOX },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (currentTab == ROUTE_INBOX) Icons.Rounded.Forum else Icons.Outlined.Forum,
-                                        contentDescription = stringResource(R.string.nav_inbox),
-                                    )
-                                },
-                                label = { Text(stringResource(R.string.nav_inbox)) },
-                                modifier = Modifier.testTag("nav_inbox_rail"),
-                            )
-                            NavigationRailItem(
-                                selected = currentTab == ROUTE_BUBBLE,
-                                onClick = { currentTab = ROUTE_BUBBLE },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (currentTab == ROUTE_BUBBLE) Icons.Rounded.BubbleChart else Icons.Outlined.BubbleChart,
-                                        contentDescription = stringResource(R.string.nav_bubble),
-                                    )
-                                },
-                                label = { Text(stringResource(R.string.nav_bubble)) },
-                                modifier = Modifier.testTag("nav_bubble_rail"),
-                            )
-                            NavigationRailItem(
-                                selected = currentTab == ROUTE_SETTINGS,
-                                onClick = { currentTab = ROUTE_SETTINGS },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (currentTab == ROUTE_SETTINGS) Icons.Rounded.Tune else Icons.Outlined.Tune,
-                                        contentDescription = stringResource(R.string.nav_settings),
-                                    )
-                                },
-                                label = { Text(stringResource(R.string.nav_settings)) },
-                                modifier = Modifier.testTag("nav_settings_rail"),
-                            )
-                        }
+                ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    drawerContent = {
+                        LeftAppDrawerContent(
+                            uiState = uiState,
+                            selectedRoute = currentTab,
+                            onSelectRoute = { route ->
+                                currentTab = route
+                                scope.launch { drawerState.close() }
+                            },
+                            onToggleMasterEnabled = viewModel::setMasterEnabled,
+                        )
+                    },
+                ) {
+                    Scaffold(
+                        contentWindowInsets = WindowInsets.safeDrawing,
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding),
+                        ) {
+                            when (currentTab) {
+                                ROUTE_INBOX -> {
+                                    val activeKey = selectedConversationKey
+                                        ?: uiState.conversations.firstOrNull()?.conversationKey
 
-                        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        when (currentTab) {
-                            ROUTE_INBOX -> {
-                                val activeKey = selectedConversationKey
-                                    ?: uiState.conversations.firstOrNull()?.conversationKey
-
-                                Row(modifier = Modifier.fillMaxSize()) {
-                                    InboxScreen(
-                                        uiState = uiState,
-                                        selectedConversationKey = activeKey,
-                                        onSelectConversation = { key ->
-                                            if (activeKey != null && activeKey != key) {
-                                                viewModel.clearConversationUnreadHighlight(activeKey)
-                                            }
-                                            selectedConversationKey = key
-                                            viewModel.markConversationRead(key)
-                                        },
-                                        onOpenExternalChat = { conv ->
-                                            handleOpenExternalChat(conv.conversationKey, conv.source, conv.packageName)
-                                        },
-                                        onToggleChatEnhanced = { conv, enabled ->
-                                            viewModel.setConversationEnhancedEnabled(
-                                                conversationKey = conv.conversationKey,
-                                                senderName = conv.senderName,
-                                                source = conv.source,
-                                                isGroupChat = conv.isGroupChat,
-                                                enabled = enabled,
-                                            )
-                                        },
-                                        onDeleteConversation = { key ->
-                                            viewModel.deleteConversation(key)
-                                            if (selectedConversationKey == key) {
-                                                selectedConversationKey = null
-                                            }
-                                            scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
-                                        },
-                                        onFilterChange = viewModel::setFilter,
-                                        onSearchQueryChange = viewModel::setSearchQuery,
-                                        onRequestNotificationAccess = openListenerSettings,
-                                        onRequestPostNotification = requestPostNotifications,
-                                        onTriggerSampleBursts = viewModel::triggerBothTestBursts,
-                                        onToggleMasterEnabled = viewModel::setMasterEnabled,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight(),
-                                    )
-
-                                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                                    val detailMessages by remember(activeKey) {
-                                        if (activeKey != null) {
-                                            viewModel.observeConversationMessages(activeKey)
-                                        } else {
-                                            kotlinx.coroutines.flow.flowOf(emptyList())
-                                        }
-                                    }.collectAsStateWithLifecycle(initialValue = emptyList())
-
-                                    val detailEnhanced by remember(activeKey) {
-                                        if (activeKey != null) {
-                                            viewModel.observeConversationEnhancedEnabled(activeKey)
-                                        } else {
-                                            kotlinx.coroutines.flow.flowOf(true)
-                                        }
-                                    }.collectAsStateWithLifecycle(initialValue = true)
-
-                                    ConversationDetailScreen(
-                                        messages = detailMessages,
-                                        highlightedUnreadIds = uiState.highlightedUnreadIds,
-                                        enhancedNotificationEnabled = detailEnhanced,
-                                        showBackButton = false,
-                                        applyBottomNavInsets = false,
-                                        onBack = {},
-                                        onToggleEnhancedNotification = { enabled ->
-                                            val latest = detailMessages.lastOrNull()
-                                            if (activeKey != null && latest != null) {
+                                    Row(modifier = Modifier.fillMaxSize()) {
+                                        InboxScreen(
+                                            uiState = uiState,
+                                            selectedConversationKey = activeKey,
+                                            onOpenLeftMenu = openLeftDrawer,
+                                            onSelectConversation = { key ->
+                                                if (activeKey != null && activeKey != key) {
+                                                    viewModel.clearConversationUnreadHighlight(activeKey)
+                                                }
+                                                selectedConversationKey = key
+                                                viewModel.markConversationRead(key)
+                                            },
+                                            onOpenExternalChat = { conv ->
+                                                handleOpenExternalChat(conv.conversationKey, conv.source, conv.packageName)
+                                            },
+                                            onToggleChatEnhanced = { conv, enabled ->
                                                 viewModel.setConversationEnhancedEnabled(
-                                                    conversationKey = activeKey,
-                                                    senderName = latest.senderName,
-                                                    source = latest.source,
-                                                    isGroupChat = detailMessages.any { it.isGroupChat || !it.subSender.isNullOrBlank() },
+                                                    conversationKey = conv.conversationKey,
+                                                    senderName = conv.senderName,
+                                                    source = conv.source,
+                                                    isGroupChat = conv.isGroupChat,
                                                     enabled = enabled,
                                                 )
-                                            }
-                                        },
-                                        onDeleteConversation = {
-                                            activeKey?.let { key ->
+                                            },
+                                            onDeleteConversation = { key ->
                                                 viewModel.deleteConversation(key)
-                                                selectedConversationKey = null
+                                                if (selectedConversationKey == key) {
+                                                    selectedConversationKey = null
+                                                }
+                                                scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
+                                            },
+                                            onFilterChange = viewModel::setFilter,
+                                            onSearchQueryChange = viewModel::setSearchQuery,
+                                            onRequestNotificationAccess = openListenerSettings,
+                                            onRequestPostNotification = requestPostNotifications,
+                                            onTriggerSampleBursts = viewModel::triggerBothTestBursts,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(),
+                                        )
+
+                                        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                        val detailMessages by remember(activeKey) {
+                                            if (activeKey != null) {
+                                                viewModel.observeConversationMessages(activeKey)
+                                            } else {
+                                                kotlinx.coroutines.flow.flowOf(emptyList())
                                             }
-                                        },
-                                        onOpenExternalChat = { src, pkg ->
-                                            activeKey?.let { key -> handleOpenExternalChat(key, src, pkg) }
-                                        },
-                                        onMessageCopied = {
-                                            scope.launch { snackbarHostState.showSnackbar("已複製訊息") }
-                                        },
+                                        }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+                                        val detailEnhanced by remember(activeKey) {
+                                            if (activeKey != null) {
+                                                viewModel.observeConversationEnhancedEnabled(activeKey)
+                                            } else {
+                                                kotlinx.coroutines.flow.flowOf(true)
+                                            }
+                                        }.collectAsStateWithLifecycle(initialValue = true)
+
+                                        ConversationDetailScreen(
+                                            messages = detailMessages,
+                                            avatarBitmap = activeKey?.let { uiState.avatarBitmaps[it] },
+                                            avatarBitmaps = uiState.avatarBitmaps,
+                                            highlightedUnreadIds = uiState.highlightedUnreadIds,
+                                            enhancedNotificationEnabled = detailEnhanced,
+                                            showBackButton = false,
+                                            applyBottomNavInsets = false,
+                                            onBack = {},
+                                            onToggleEnhancedNotification = { enabled ->
+                                                val latest = detailMessages.lastOrNull()
+                                                if (activeKey != null && latest != null) {
+                                                    viewModel.setConversationEnhancedEnabled(
+                                                        conversationKey = activeKey,
+                                                        senderName = latest.senderName,
+                                                        source = latest.source,
+                                                        isGroupChat = detailMessages.any { it.isGroupChat || !it.subSender.isNullOrBlank() },
+                                                        enabled = enabled,
+                                                    )
+                                                }
+                                            },
+                                            onDeleteConversation = {
+                                                activeKey?.let { key ->
+                                                    viewModel.deleteConversation(key)
+                                                    selectedConversationKey = null
+                                                }
+                                            },
+                                            onOpenExternalChat = { src, pkg ->
+                                                activeKey?.let { key -> handleOpenExternalChat(key, src, pkg) }
+                                            },
+                                            onMessageCopied = {
+                                                scope.launch { snackbarHostState.showSnackbar("已複製訊息") }
+                                            },
+                                            modifier = Modifier
+                                                .weight(1.1f)
+                                                .fillMaxHeight(),
+                                        )
+                                    }
+                                }
+
+                                ROUTE_BUBBLE -> {
+                                    Box(
                                         modifier = Modifier
-                                            .weight(1.1f)
-                                            .fillMaxHeight(),
-                                    )
+                                            .fillMaxSize()
+                                            .widthIn(max = 640.dp)
+                                            .align(Alignment.Center),
+                                    ) {
+                                        BubbleSettingsScreen(
+                                            bubblePrefs = uiState.preferences.bubble,
+                                            masterEnabled = uiState.preferences.masterEnabled,
+                                            hasOverlayPermission = uiState.permissionStatus.overlayPermissionGranted,
+                                            onOpenLeftMenu = openLeftDrawer,
+                                            onRequestOverlayPermission = openOverlaySettings,
+                                            onToggleBubbleEnabled = viewModel::setBubbleEnabled,
+                                            onToggleShowMessageContent = viewModel::setBubbleShowMessageContent,
+                                            onMessageAutoHideSecondsChange = viewModel::setBubbleMessageAutoHideSeconds,
+                                            onBubbleSizeChange = viewModel::setBubbleSizeDp,
+                                            onOpacityChange = viewModel::setBubbleOpacityPercent,
+                                            onFadeAfterSecondsChange = viewModel::setBubbleFadeAfterSeconds,
+                                            onFadedOpacityChange = viewModel::setBubbleFadedOpacityPercent,
+                                            onToggleEdgeDockEnabled = viewModel::setBubbleEdgeDockEnabled,
+                                            onEdgeDockIdleSecondsChange = viewModel::setBubbleEdgeDockIdleSeconds,
+                                            onDockedOpacityChange = viewModel::setBubbleDockedOpacityPercent,
+                                            onDockedSizeChange = viewModel::setBubbleDockedSizeDp,
+                                            onAutoHideSecondsChange = viewModel::setBubbleAutoHideSeconds,
+                                            onToggleSeparatePerSender = viewModel::setBubbleSeparatePerSender,
+                                            onTapActionChange = viewModel::setBubbleTapAction,
+                                            onSwipeActionChange = viewModel::setBubbleSwipeAction,
+                                            onTriggerSystemTestBubble = {
+                                                viewModel.triggerBubbleTestPopup()
+                                                scope.launch { snackbarHostState.showSnackbar("已彈出測試氣泡通知") }
+                                            },
+                                            onTriggerMultiSenderTestBubble = {
+                                                viewModel.triggerMultiSenderBubbleTest()
+                                                scope.launch { snackbarHostState.showSnackbar("已彈出雙發送者測試氣泡") }
+                                            },
+                                            onSandboxSwipeFeedback = { msg ->
+                                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                                            },
+                                        )
+                                    }
                                 }
-                            }
 
-                            ROUTE_BUBBLE -> {
-                                Box(modifier = Modifier.fillMaxSize().width(640.dp)) {
-                                    BubbleSettingsScreen(
-                                        bubblePrefs = uiState.preferences.bubble,
-                                        hasOverlayPermission = uiState.permissionStatus.overlayPermissionGranted,
-                                        onRequestOverlayPermission = openOverlaySettings,
-                                        onToggleBubbleEnabled = viewModel::setBubbleEnabled,
-                                        onToggleShowMessageContent = viewModel::setBubbleShowMessageContent,
-                                        onMessageAutoHideSecondsChange = viewModel::setBubbleMessageAutoHideSeconds,
-                                        onBubbleSizeChange = viewModel::setBubbleSizeDp,
-                                        onOpacityChange = viewModel::setBubbleOpacityPercent,
-                                        onFadeAfterSecondsChange = viewModel::setBubbleFadeAfterSeconds,
-                                        onFadedOpacityChange = viewModel::setBubbleFadedOpacityPercent,
-                                        onToggleEdgeDockEnabled = viewModel::setBubbleEdgeDockEnabled,
-                                        onEdgeDockIdleSecondsChange = viewModel::setBubbleEdgeDockIdleSeconds,
-                                        onDockedOpacityChange = viewModel::setBubbleDockedOpacityPercent,
-                                        onDockedSizeChange = viewModel::setBubbleDockedSizeDp,
-                                        onAutoHideSecondsChange = viewModel::setBubbleAutoHideSeconds,
-                                        onToggleSeparatePerSender = viewModel::setBubbleSeparatePerSender,
-                                        onTapActionChange = viewModel::setBubbleTapAction,
-                                        onSwipeActionChange = viewModel::setBubbleSwipeAction,
-                                        onTriggerSystemTestBubble = {
-                                            viewModel.triggerBubbleTestPopup()
-                                            scope.launch { snackbarHostState.showSnackbar("已彈出測試氣泡通知") }
-                                        },
-                                        onTriggerMultiSenderTestBubble = {
-                                            viewModel.triggerMultiSenderBubbleTest()
-                                            scope.launch { snackbarHostState.showSnackbar("已彈出雙發送者測試氣泡") }
-                                        },
-                                        onSandboxSwipeFeedback = { msg ->
-                                            scope.launch { snackbarHostState.showSnackbar(msg) }
-                                        },
-                                    )
-                                }
-                            }
-
-                            else -> {
-                                Box(modifier = Modifier.fillMaxSize().width(640.dp)) {
-                                    SettingsScreen(
-                                        uiState = uiState,
-                                        onToggleCaptureLine = viewModel::setCaptureLineEnabled,
-                                        onToggleCaptureLineWorks = viewModel::setCaptureLineWorksEnabled,
-                                        onToggleStackedNotification = viewModel::setShowStackedNotificationEnabled,
-                                        onToggleQuietPreview = viewModel::setQuietPreviewEnabled,
-                                        onToggleKeepOriginalNotification = viewModel::setKeepOriginalNotification,
-                                        onToggleReplaceOriginalNotification = viewModel::setReplaceOriginalNotification,
-                                        onToggleReplaceWithSound = viewModel::setReplaceWithSoundEnabled,
-                                        onChangeReplaceSoundMode = viewModel::setReplaceSoundMode,
-                                        onPickSystemNotificationSound = openSystemRingtonePicker,
-                                        onResetSystemNotificationSound = {
-                                            viewModel.setCustomSystemSoundUri(null)
-                                            scope.launch { snackbarHostState.showSnackbar("已恢復為系統預設通知音") }
-                                        },
-                                        onRefreshCapturedSounds = {
-                                            viewModel.refreshCapturedAppSounds()
-                                            scope.launch { snackbarHostState.showSnackbar("已重新掃描通知列中的 LINE / WORKS 音效") }
-                                        },
-                                        onPreviewCurrentSound = previewReplaceSound,
-                                        onHistoryRetentionChange = viewModel::setHistoryRetentionHours,
-                                        onPurgeExpiredNow = {
-                                            viewModel.purgeExpiredNow()
-                                            scope.launch { snackbarHostState.showSnackbar("已清理過期歷史訊息") }
-                                        },
-                                        onToggleChatEnhanced = { control, enabled ->
-                                            viewModel.setConversationEnhancedEnabled(
-                                                conversationKey = control.conversationKey,
-                                                senderName = control.senderName,
-                                                source = control.source,
-                                                isGroupChat = control.isGroupChat,
-                                                enabled = enabled,
-                                            )
-                                        },
-                                        onDeleteConversation = { key ->
-                                            viewModel.deleteConversation(key)
-                                            if (selectedConversationKey == key) {
+                                else -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .widthIn(max = 640.dp)
+                                            .align(Alignment.Center),
+                                    ) {
+                                        SettingsScreen(
+                                            uiState = uiState,
+                                            onOpenLeftMenu = openLeftDrawer,
+                                            onToggleCaptureLine = viewModel::setCaptureLineEnabled,
+                                            onToggleCaptureLineWorks = viewModel::setCaptureLineWorksEnabled,
+                                            onToggleCaptureGroups = viewModel::setCaptureGroupsEnabled,
+                                            onToggleStackedNotification = viewModel::setShowStackedNotificationEnabled,
+                                            onToggleQuietPreview = viewModel::setQuietPreviewEnabled,
+                                            onToggleKeepOriginalNotification = viewModel::setKeepOriginalNotification,
+                                            onToggleReplaceOriginalNotification = viewModel::setReplaceOriginalNotification,
+                                            onToggleReplaceWithSound = viewModel::setReplaceWithSoundEnabled,
+                                            onChangeReplaceSoundMode = viewModel::setReplaceSoundMode,
+                                            onPickSystemNotificationSound = openSystemRingtonePicker,
+                                            onResetSystemNotificationSound = {
+                                                viewModel.setCustomSystemSoundUri(null)
+                                                scope.launch { snackbarHostState.showSnackbar("已恢復為系統預設通知音") }
+                                            },
+                                            onRefreshCapturedSounds = {
+                                                viewModel.refreshCapturedAppSounds()
+                                                scope.launch { snackbarHostState.showSnackbar("已重新掃描通知列中的 LINE / WORKS 音效") }
+                                            },
+                                            onPreviewCurrentSound = previewReplaceSound,
+                                            onHistoryRetentionChange = viewModel::setHistoryRetentionHours,
+                                            onPurgeExpiredNow = {
+                                                viewModel.purgeExpiredNow()
+                                                scope.launch { snackbarHostState.showSnackbar("已清理過期歷史訊息") }
+                                            },
+                                            onToggleChatEnhanced = { control, enabled ->
+                                                viewModel.setConversationEnhancedEnabled(
+                                                    conversationKey = control.conversationKey,
+                                                    senderName = control.senderName,
+                                                    source = control.source,
+                                                    isGroupChat = control.isGroupChat,
+                                                    enabled = enabled,
+                                                )
+                                            },
+                                            onDeleteConversation = { key ->
+                                                viewModel.deleteConversation(key)
+                                                if (selectedConversationKey == key) {
+                                                    selectedConversationKey = null
+                                                }
+                                                scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
+                                            },
+                                            onRequestNotificationAccess = openListenerSettings,
+                                            onRequestPostNotification = requestPostNotifications,
+                                            onTriggerLineTestBurst = {
+                                                viewModel.triggerLineTestBurst()
+                                                scope.launch { snackbarHostState.showSnackbar("已發送 LINE 測試連環訊息") }
+                                            },
+                                            onTriggerWorksTestBurst = {
+                                                viewModel.triggerLineWorksTestBurst()
+                                                scope.launch { snackbarHostState.showSnackbar("已發送 LINE WORKS 測試訊息") }
+                                            },
+                                            onClearAllHistory = {
+                                                viewModel.clearAllHistory()
                                                 selectedConversationKey = null
-                                            }
-                                            scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
-                                        },
-                                        onRequestNotificationAccess = openListenerSettings,
-                                        onRequestPostNotification = requestPostNotifications,
-                                        onTriggerLineTestBurst = {
-                                            viewModel.triggerLineTestBurst()
-                                            scope.launch { snackbarHostState.showSnackbar("已發送 LINE 測試連環訊息") }
-                                        },
-                                        onTriggerWorksTestBurst = {
-                                            viewModel.triggerLineWorksTestBurst()
-                                            scope.launch { snackbarHostState.showSnackbar("已發送 LINE WORKS 測試訊息") }
-                                        },
-                                        onClearAllHistory = {
-                                            viewModel.clearAllHistory()
-                                            selectedConversationKey = null
-                                            scope.launch { snackbarHostState.showSnackbar("已清除全部本機紀錄") }
-                                        },
-                                    )
+                                                scope.launch { snackbarHostState.showSnackbar("已清除全部本機紀錄") }
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -538,7 +558,7 @@ fun LinePreviewRoot(
                 val navController = rememberNavController()
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route
-                val showBottomBar = currentRoute == ROUTE_INBOX ||
+                val isTopLevelRoute = currentRoute == ROUTE_INBOX ||
                     currentRoute == ROUTE_BUBBLE ||
                     currentRoute == ROUTE_SETTINGS
 
@@ -553,251 +573,223 @@ fun LinePreviewRoot(
                     }
                 }
 
-                Scaffold(
-                    contentWindowInsets = WindowInsets.safeDrawing,
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                    bottomBar = {
-                        if (showBottomBar) {
-                            NavigationBar {
-                                NavigationBarItem(
-                                    selected = currentRoute == ROUTE_INBOX,
-                                    onClick = {
-                                        navController.navigate(ROUTE_INBOX) {
-                                            popUpTo(ROUTE_INBOX) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (currentRoute == ROUTE_INBOX) Icons.Rounded.Forum else Icons.Outlined.Forum,
-                                            contentDescription = stringResource(R.string.nav_inbox),
-                                        )
-                                    },
-                                    label = { Text(stringResource(R.string.nav_inbox)) },
-                                    modifier = Modifier.testTag("nav_inbox_tab"),
-                                )
-                                NavigationBarItem(
-                                    selected = currentRoute == ROUTE_BUBBLE,
-                                    onClick = {
-                                        navController.navigate(ROUTE_BUBBLE) {
-                                            popUpTo(ROUTE_INBOX) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (currentRoute == ROUTE_BUBBLE) Icons.Rounded.BubbleChart else Icons.Outlined.BubbleChart,
-                                            contentDescription = stringResource(R.string.nav_bubble),
-                                        )
-                                    },
-                                    label = { Text(stringResource(R.string.nav_bubble)) },
-                                    modifier = Modifier.testTag("nav_bubble_tab"),
-                                )
-                                NavigationBarItem(
-                                    selected = currentRoute == ROUTE_SETTINGS,
-                                    onClick = {
-                                        navController.navigate(ROUTE_SETTINGS) {
-                                            popUpTo(ROUTE_INBOX) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (currentRoute == ROUTE_SETTINGS) Icons.Rounded.Tune else Icons.Outlined.Tune,
-                                            contentDescription = stringResource(R.string.nav_settings),
-                                        )
-                                    },
-                                    label = { Text(stringResource(R.string.nav_settings)) },
-                                    modifier = Modifier.testTag("nav_settings_tab"),
-                                )
-                            }
-                        }
+                BackHandler(enabled = drawerState.isOpen) {
+                    scope.launch { drawerState.close() }
+                }
+
+                ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    gesturesEnabled = isTopLevelRoute,
+                    drawerContent = {
+                        LeftAppDrawerContent(
+                            uiState = uiState,
+                            selectedRoute = currentRoute ?: ROUTE_INBOX,
+                            onSelectRoute = { targetRoute ->
+                                scope.launch { drawerState.close() }
+                                if (currentRoute != targetRoute) {
+                                    navController.navigate(targetRoute) {
+                                        popUpTo(ROUTE_INBOX) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                }
+                            },
+                            onToggleMasterEnabled = viewModel::setMasterEnabled,
+                        )
                     },
-                ) { innerPadding ->
-                    NavHost(
-                        navController = navController,
-                        startDestination = ROUTE_INBOX,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding),
-                    ) {
-                        composable(ROUTE_INBOX) {
-                            InboxScreen(
-                                uiState = uiState,
-                                selectedConversationKey = null,
-                                onSelectConversation = { key ->
-                                    viewModel.markConversationRead(key)
-                                    navController.navigate("detail/${Uri.encode(key)}")
-                                },
-                                onOpenExternalChat = { conv ->
-                                    handleOpenExternalChat(conv.conversationKey, conv.source, conv.packageName)
-                                },
-                                onToggleChatEnhanced = { conv, enabled ->
-                                    viewModel.setConversationEnhancedEnabled(
-                                        conversationKey = conv.conversationKey,
-                                        senderName = conv.senderName,
-                                        source = conv.source,
-                                        isGroupChat = conv.isGroupChat,
-                                        enabled = enabled,
-                                    )
-                                },
-                                onDeleteConversation = { key ->
-                                    viewModel.deleteConversation(key)
-                                    scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
-                                },
-                                onFilterChange = viewModel::setFilter,
-                                onSearchQueryChange = viewModel::setSearchQuery,
-                                onRequestNotificationAccess = openListenerSettings,
-                                onRequestPostNotification = requestPostNotifications,
-                                onTriggerSampleBursts = viewModel::triggerBothTestBursts,
-                                onToggleMasterEnabled = viewModel::setMasterEnabled,
-                            )
-                        }
-
-                        composable(ROUTE_BUBBLE) {
-                            BubbleSettingsScreen(
-                                bubblePrefs = uiState.preferences.bubble,
-                                hasOverlayPermission = uiState.permissionStatus.overlayPermissionGranted,
-                                onRequestOverlayPermission = openOverlaySettings,
-                                onToggleBubbleEnabled = viewModel::setBubbleEnabled,
-                                onToggleShowMessageContent = viewModel::setBubbleShowMessageContent,
-                                onMessageAutoHideSecondsChange = viewModel::setBubbleMessageAutoHideSeconds,
-                                onBubbleSizeChange = viewModel::setBubbleSizeDp,
-                                onOpacityChange = viewModel::setBubbleOpacityPercent,
-                                onFadeAfterSecondsChange = viewModel::setBubbleFadeAfterSeconds,
-                                onFadedOpacityChange = viewModel::setBubbleFadedOpacityPercent,
-                                onToggleEdgeDockEnabled = viewModel::setBubbleEdgeDockEnabled,
-                                onEdgeDockIdleSecondsChange = viewModel::setBubbleEdgeDockIdleSeconds,
-                                onDockedOpacityChange = viewModel::setBubbleDockedOpacityPercent,
-                                onDockedSizeChange = viewModel::setBubbleDockedSizeDp,
-                                onAutoHideSecondsChange = viewModel::setBubbleAutoHideSeconds,
-                                onToggleSeparatePerSender = viewModel::setBubbleSeparatePerSender,
-                                onTapActionChange = viewModel::setBubbleTapAction,
-                                onSwipeActionChange = viewModel::setBubbleSwipeAction,
-                                onTriggerSystemTestBubble = {
-                                    viewModel.triggerBubbleTestPopup()
-                                    scope.launch { snackbarHostState.showSnackbar("已彈出測試氣泡通知") }
-                                },
-                                onTriggerMultiSenderTestBubble = {
-                                    viewModel.triggerMultiSenderBubbleTest()
-                                    scope.launch { snackbarHostState.showSnackbar("已彈出雙發送者測試氣泡") }
-                                },
-                                onSandboxSwipeFeedback = { msg ->
-                                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                                },
-                            )
-                        }
-
-                        composable(ROUTE_SETTINGS) {
-                            SettingsScreen(
-                                uiState = uiState,
-                                onToggleCaptureLine = viewModel::setCaptureLineEnabled,
-                                onToggleCaptureLineWorks = viewModel::setCaptureLineWorksEnabled,
-                                onToggleStackedNotification = viewModel::setShowStackedNotificationEnabled,
-                                onToggleQuietPreview = viewModel::setQuietPreviewEnabled,
-                                onToggleKeepOriginalNotification = viewModel::setKeepOriginalNotification,
-                                onToggleReplaceOriginalNotification = viewModel::setReplaceOriginalNotification,
-                                onToggleReplaceWithSound = viewModel::setReplaceWithSoundEnabled,
-                                onChangeReplaceSoundMode = viewModel::setReplaceSoundMode,
-                                onPickSystemNotificationSound = openSystemRingtonePicker,
-                                onResetSystemNotificationSound = {
-                                    viewModel.setCustomSystemSoundUri(null)
-                                    scope.launch { snackbarHostState.showSnackbar("已恢復為系統預設通知音") }
-                                },
-                                onRefreshCapturedSounds = {
-                                    viewModel.refreshCapturedAppSounds()
-                                    scope.launch { snackbarHostState.showSnackbar("已重新掃描通知列中的 LINE / WORKS 音效") }
-                                },
-                                onPreviewCurrentSound = previewReplaceSound,
-                                onHistoryRetentionChange = viewModel::setHistoryRetentionHours,
-                                onPurgeExpiredNow = {
-                                    viewModel.purgeExpiredNow()
-                                    scope.launch { snackbarHostState.showSnackbar("已清理過期歷史訊息") }
-                                },
-                                onToggleChatEnhanced = { control, enabled ->
-                                    viewModel.setConversationEnhancedEnabled(
-                                        conversationKey = control.conversationKey,
-                                        senderName = control.senderName,
-                                        source = control.source,
-                                        isGroupChat = control.isGroupChat,
-                                        enabled = enabled,
-                                    )
-                                },
-                                onDeleteConversation = { key ->
-                                    viewModel.deleteConversation(key)
-                                    scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
-                                },
-                                onRequestNotificationAccess = openListenerSettings,
-                                onRequestPostNotification = requestPostNotifications,
-                                onTriggerLineTestBurst = {
-                                    viewModel.triggerLineTestBurst()
-                                    scope.launch { snackbarHostState.showSnackbar("已發送 LINE 測試連環訊息") }
-                                },
-                                onTriggerWorksTestBurst = {
-                                    viewModel.triggerLineWorksTestBurst()
-                                    scope.launch { snackbarHostState.showSnackbar("已發送 LINE WORKS 測試訊息") }
-                                },
-                                onClearAllHistory = {
-                                    viewModel.clearAllHistory()
-                                    scope.launch { snackbarHostState.showSnackbar("已清除全部本機紀錄") }
-                                },
-                            )
-                        }
-
-                        composable(
-                            route = ROUTE_DETAIL,
-                            arguments = listOf(navArgument("conversationKey") { type = NavType.StringType }),
-                        ) { entry ->
-                            val encodedKey = entry.arguments?.getString("conversationKey").orEmpty()
-                            val conversationKey = Uri.decode(encodedKey)
-                            val detailMessages by remember(conversationKey) {
-                                viewModel.observeConversationMessages(conversationKey)
-                            }.collectAsStateWithLifecycle(initialValue = emptyList())
-                            val detailEnhanced by remember(conversationKey) {
-                                viewModel.observeConversationEnhancedEnabled(conversationKey)
-                            }.collectAsStateWithLifecycle(initialValue = true)
-
-                            BackHandler {
-                                viewModel.clearConversationUnreadHighlight(conversationKey)
-                                navController.popBackStack()
-                            }
-
-                            ConversationDetailScreen(
-                                messages = detailMessages,
-                                highlightedUnreadIds = uiState.highlightedUnreadIds,
-                                enhancedNotificationEnabled = detailEnhanced,
-                                showBackButton = true,
-                                applyBottomNavInsets = false,
-                                onBack = {
-                                    viewModel.clearConversationUnreadHighlight(conversationKey)
-                                    navController.popBackStack()
-                                },
-                                onToggleEnhancedNotification = { enabled ->
-                                    val latest = detailMessages.lastOrNull()
-                                    if (latest != null) {
+                ) {
+                    Scaffold(
+                        contentWindowInsets = WindowInsets.safeDrawing,
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                    ) { innerPadding ->
+                        NavHost(
+                            navController = navController,
+                            startDestination = ROUTE_INBOX,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding),
+                        ) {
+                            composable(ROUTE_INBOX) {
+                                InboxScreen(
+                                    uiState = uiState,
+                                    selectedConversationKey = null,
+                                    onOpenLeftMenu = openLeftDrawer,
+                                    onSelectConversation = { key ->
+                                        viewModel.markConversationRead(key)
+                                        navController.navigate("detail/${Uri.encode(key)}")
+                                    },
+                                    onOpenExternalChat = { conv ->
+                                        handleOpenExternalChat(conv.conversationKey, conv.source, conv.packageName)
+                                    },
+                                    onToggleChatEnhanced = { conv, enabled ->
                                         viewModel.setConversationEnhancedEnabled(
-                                            conversationKey = conversationKey,
-                                            senderName = latest.senderName,
-                                            source = latest.source,
-                                            isGroupChat = detailMessages.any { it.isGroupChat || !it.subSender.isNullOrBlank() },
+                                            conversationKey = conv.conversationKey,
+                                            senderName = conv.senderName,
+                                            source = conv.source,
+                                            isGroupChat = conv.isGroupChat,
                                             enabled = enabled,
                                         )
-                                    }
-                                },
-                                onDeleteConversation = {
-                                    viewModel.deleteConversation(conversationKey)
+                                    },
+                                    onDeleteConversation = { key ->
+                                        viewModel.deleteConversation(key)
+                                        scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
+                                    },
+                                    onFilterChange = viewModel::setFilter,
+                                    onSearchQueryChange = viewModel::setSearchQuery,
+                                    onRequestNotificationAccess = openListenerSettings,
+                                    onRequestPostNotification = requestPostNotifications,
+                                    onTriggerSampleBursts = viewModel::triggerBothTestBursts,
+                                )
+                            }
+
+                            composable(ROUTE_BUBBLE) {
+                                BubbleSettingsScreen(
+                                    bubblePrefs = uiState.preferences.bubble,
+                                    masterEnabled = uiState.preferences.masterEnabled,
+                                    hasOverlayPermission = uiState.permissionStatus.overlayPermissionGranted,
+                                    onOpenLeftMenu = openLeftDrawer,
+                                    onRequestOverlayPermission = openOverlaySettings,
+                                    onToggleBubbleEnabled = viewModel::setBubbleEnabled,
+                                    onToggleShowMessageContent = viewModel::setBubbleShowMessageContent,
+                                    onMessageAutoHideSecondsChange = viewModel::setBubbleMessageAutoHideSeconds,
+                                    onBubbleSizeChange = viewModel::setBubbleSizeDp,
+                                    onOpacityChange = viewModel::setBubbleOpacityPercent,
+                                    onFadeAfterSecondsChange = viewModel::setBubbleFadeAfterSeconds,
+                                    onFadedOpacityChange = viewModel::setBubbleFadedOpacityPercent,
+                                    onToggleEdgeDockEnabled = viewModel::setBubbleEdgeDockEnabled,
+                                    onEdgeDockIdleSecondsChange = viewModel::setBubbleEdgeDockIdleSeconds,
+                                    onDockedOpacityChange = viewModel::setBubbleDockedOpacityPercent,
+                                    onDockedSizeChange = viewModel::setBubbleDockedSizeDp,
+                                    onAutoHideSecondsChange = viewModel::setBubbleAutoHideSeconds,
+                                    onToggleSeparatePerSender = viewModel::setBubbleSeparatePerSender,
+                                    onTapActionChange = viewModel::setBubbleTapAction,
+                                    onSwipeActionChange = viewModel::setBubbleSwipeAction,
+                                    onTriggerSystemTestBubble = {
+                                        viewModel.triggerBubbleTestPopup()
+                                        scope.launch { snackbarHostState.showSnackbar("已彈出測試氣泡通知") }
+                                    },
+                                    onTriggerMultiSenderTestBubble = {
+                                        viewModel.triggerMultiSenderBubbleTest()
+                                        scope.launch { snackbarHostState.showSnackbar("已彈出雙發送者測試氣泡") }
+                                    },
+                                    onSandboxSwipeFeedback = { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    },
+                                )
+                            }
+
+                            composable(ROUTE_SETTINGS) {
+                                SettingsScreen(
+                                    uiState = uiState,
+                                    onOpenLeftMenu = openLeftDrawer,
+                                    onToggleCaptureLine = viewModel::setCaptureLineEnabled,
+                                    onToggleCaptureLineWorks = viewModel::setCaptureLineWorksEnabled,
+                                    onToggleCaptureGroups = viewModel::setCaptureGroupsEnabled,
+                                    onToggleStackedNotification = viewModel::setShowStackedNotificationEnabled,
+                                    onToggleQuietPreview = viewModel::setQuietPreviewEnabled,
+                                    onToggleKeepOriginalNotification = viewModel::setKeepOriginalNotification,
+                                    onToggleReplaceOriginalNotification = viewModel::setReplaceOriginalNotification,
+                                    onToggleReplaceWithSound = viewModel::setReplaceWithSoundEnabled,
+                                    onChangeReplaceSoundMode = viewModel::setReplaceSoundMode,
+                                    onPickSystemNotificationSound = openSystemRingtonePicker,
+                                    onResetSystemNotificationSound = {
+                                        viewModel.setCustomSystemSoundUri(null)
+                                        scope.launch { snackbarHostState.showSnackbar("已恢復為系統預設通知音") }
+                                    },
+                                    onRefreshCapturedSounds = {
+                                        viewModel.refreshCapturedAppSounds()
+                                        scope.launch { snackbarHostState.showSnackbar("已重新掃描通知列中的 LINE / WORKS 音效") }
+                                    },
+                                    onPreviewCurrentSound = previewReplaceSound,
+                                    onHistoryRetentionChange = viewModel::setHistoryRetentionHours,
+                                    onPurgeExpiredNow = {
+                                        viewModel.purgeExpiredNow()
+                                        scope.launch { snackbarHostState.showSnackbar("已清理過期歷史訊息") }
+                                    },
+                                    onToggleChatEnhanced = { control, enabled ->
+                                        viewModel.setConversationEnhancedEnabled(
+                                            conversationKey = control.conversationKey,
+                                            senderName = control.senderName,
+                                            source = control.source,
+                                            isGroupChat = control.isGroupChat,
+                                            enabled = enabled,
+                                        )
+                                    },
+                                    onDeleteConversation = { key ->
+                                        viewModel.deleteConversation(key)
+                                        scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
+                                    },
+                                    onRequestNotificationAccess = openListenerSettings,
+                                    onRequestPostNotification = requestPostNotifications,
+                                    onTriggerLineTestBurst = {
+                                        viewModel.triggerLineTestBurst()
+                                        scope.launch { snackbarHostState.showSnackbar("已發送 LINE 測試連環訊息") }
+                                    },
+                                    onTriggerWorksTestBurst = {
+                                        viewModel.triggerLineWorksTestBurst()
+                                        scope.launch { snackbarHostState.showSnackbar("已發送 LINE WORKS 測試訊息") }
+                                    },
+                                    onClearAllHistory = {
+                                        viewModel.clearAllHistory()
+                                        scope.launch { snackbarHostState.showSnackbar("已清除全部本機紀錄") }
+                                    },
+                                )
+                            }
+
+                            composable(
+                                route = ROUTE_DETAIL,
+                                arguments = listOf(navArgument("conversationKey") { type = NavType.StringType }),
+                            ) { entry ->
+                                val encodedKey = entry.arguments?.getString("conversationKey").orEmpty()
+                                val conversationKey = Uri.decode(encodedKey)
+                                val detailMessages by remember(conversationKey) {
+                                    viewModel.observeConversationMessages(conversationKey)
+                                }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                val detailEnhanced by remember(conversationKey) {
+                                    viewModel.observeConversationEnhancedEnabled(conversationKey)
+                                }.collectAsStateWithLifecycle(initialValue = true)
+
+                                BackHandler {
+                                    viewModel.clearConversationUnreadHighlight(conversationKey)
                                     navController.popBackStack()
-                                },
-                                onOpenExternalChat = { src, pkg ->
-                                    handleOpenExternalChat(conversationKey, src, pkg)
-                                },
-                                onMessageCopied = {
-                                    scope.launch { snackbarHostState.showSnackbar("已複製訊息") }
-                                },
-                            )
+                                }
+
+                                ConversationDetailScreen(
+                                    messages = detailMessages,
+                                    avatarBitmap = uiState.avatarBitmaps[conversationKey],
+                                    avatarBitmaps = uiState.avatarBitmaps,
+                                    highlightedUnreadIds = uiState.highlightedUnreadIds,
+                                    enhancedNotificationEnabled = detailEnhanced,
+                                    showBackButton = true,
+                                    applyBottomNavInsets = false,
+                                    onBack = {
+                                        viewModel.clearConversationUnreadHighlight(conversationKey)
+                                        navController.popBackStack()
+                                    },
+                                    onToggleEnhancedNotification = { enabled ->
+                                        val latest = detailMessages.lastOrNull()
+                                        if (latest != null) {
+                                            viewModel.setConversationEnhancedEnabled(
+                                                conversationKey = conversationKey,
+                                                senderName = latest.senderName,
+                                                source = latest.source,
+                                                isGroupChat = detailMessages.any { it.isGroupChat || !it.subSender.isNullOrBlank() },
+                                                enabled = enabled,
+                                            )
+                                        }
+                                    },
+                                    onDeleteConversation = {
+                                        viewModel.deleteConversation(conversationKey)
+                                        navController.popBackStack()
+                                    },
+                                    onOpenExternalChat = { src, pkg ->
+                                        handleOpenExternalChat(conversationKey, src, pkg)
+                                    },
+                                    onMessageCopied = {
+                                        scope.launch { snackbarHostState.showSnackbar("已複製訊息") }
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -823,6 +815,209 @@ fun LinePreviewRoot(
                     },
                     onTapBubble = viewModel::handleInAppBubbleTap,
                     onAutoHidden = viewModel::dismissInAppBubble,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeftAppDrawerContent(
+    uiState: MainUiState,
+    selectedRoute: String,
+    onSelectRoute: (String) -> Unit,
+    onToggleMasterEnabled: (Boolean) -> Unit,
+) {
+    val masterEnabled = uiState.preferences.masterEnabled
+    val totalUnread = remember(uiState.conversations) {
+        uiState.conversations.sumOf { it.unreadCount }
+    }
+
+    ModalDrawerSheet(
+        modifier = Modifier
+            .width(300.dp)
+            .testTag("left_navigation_drawer"),
+        drawerContainerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 16.dp),
+        ) {
+            // Drawer App Header
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "純本機運作 • 已儲存 ${uiState.totalMessageCount} / ${uiState.maxRetentionCount} 則",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // App Master Switch (moved into Left Drawer)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .testTag("master_switch_card"),
+                color = if (masterEnabled) {
+                    MaterialTheme.colorScheme.surfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.errorContainer
+                },
+                contentColor = if (masterEnabled) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onErrorContainer
+                },
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = if (masterEnabled) {
+                            Icons.Rounded.NotificationsActive
+                        } else {
+                            Icons.Rounded.NotificationsOff
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Text(
+                        text = if (masterEnabled) "App 總開關：運作中" else "App 總開關：已停用",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HelpIconButton(
+                        title = "App 總開關",
+                        description = if (masterEnabled) {
+                            "目前運作中：會正常接收並預覽 LINE / LINE WORKS 訊息與懸浮氣泡。"
+                        } else {
+                            "目前已停用：會暫停接收新訊息、不彈出通知列預覽與小氣泡，但仍可瀏覽歷史紀錄。"
+                        },
+                        tint = if (masterEnabled) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        },
+                        testTag = "help_master_switch",
+                    )
+                    Switch(
+                        checked = masterEnabled,
+                        onCheckedChange = onToggleMasterEnabled,
+                        modifier = Modifier.testTag("master_switch"),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = "功能選單",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            )
+
+            NavigationDrawerItem(
+                selected = selectedRoute == ROUTE_INBOX,
+                onClick = { onSelectRoute(ROUTE_INBOX) },
+                icon = {
+                    Icon(
+                        imageVector = if (selectedRoute == ROUTE_INBOX) Icons.Rounded.Forum else Icons.Outlined.Forum,
+                        contentDescription = stringResource(R.string.nav_inbox),
+                    )
+                },
+                label = { Text(stringResource(R.string.nav_inbox)) },
+                badge = if (totalUnread > 0) {
+                    {
+                        Text(
+                            text = "$totalUnread",
+                            style = MonoCounterStyle,
+                        )
+                    }
+                } else {
+                    null
+                },
+                modifier = Modifier
+                    .padding(NavigationDrawerItemDefaults.ItemPadding)
+                    .testTag("nav_inbox_tab"),
+            )
+
+            NavigationDrawerItem(
+                selected = selectedRoute == ROUTE_BUBBLE,
+                onClick = { onSelectRoute(ROUTE_BUBBLE) },
+                icon = {
+                    Icon(
+                        imageVector = if (selectedRoute == ROUTE_BUBBLE) Icons.Rounded.BubbleChart else Icons.Outlined.BubbleChart,
+                        contentDescription = stringResource(R.string.nav_bubble),
+                    )
+                },
+                label = { Text(stringResource(R.string.nav_bubble)) },
+                modifier = Modifier
+                    .padding(NavigationDrawerItemDefaults.ItemPadding)
+                    .testTag("nav_bubble_tab"),
+            )
+
+            NavigationDrawerItem(
+                selected = selectedRoute == ROUTE_SETTINGS,
+                onClick = { onSelectRoute(ROUTE_SETTINGS) },
+                icon = {
+                    Icon(
+                        imageVector = if (selectedRoute == ROUTE_SETTINGS) Icons.Rounded.Tune else Icons.Outlined.Tune,
+                        contentDescription = stringResource(R.string.nav_settings),
+                    )
+                },
+                label = { Text(stringResource(R.string.nav_settings)) },
+                modifier = Modifier
+                    .padding(NavigationDrawerItemDefaults.ItemPadding)
+                    .testTag("nav_settings_tab"),
+            )
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "操作小技巧",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                HelpIconButton(
+                    title = "操作小技巧",
+                    description = "長按任一聊天室卡片可快速開啟 LINE、切換該聊天室的增強通知或刪除本機歷史紀錄。",
+                    testTag = "help_drawer_tips",
                 )
             }
         }

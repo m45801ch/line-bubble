@@ -56,4 +56,40 @@ data class BubblePreferences(
         SwipeDirection.LEFT -> swipeLeftAction
         SwipeDirection.RIGHT -> swipeRightAction
     }
+
+    companion object {
+        const val MAX_TIMER_SECONDS = 3600
+
+        fun splitHms(totalSeconds: Int): Triple<Int, Int, Int> {
+            val clamped = totalSeconds.coerceIn(0, MAX_TIMER_SECONDS)
+            val h = clamped / 3600
+            val m = (clamped % 3600) / 60
+            val s = clamped % 60
+            return Triple(h, m, s)
+        }
+
+        fun combineHms(hours: Int, minutes: Int, seconds: Int): Int {
+            val total = hours.coerceAtLeast(0) * 3600 +
+                minutes.coerceAtLeast(0) * 60 +
+                seconds.coerceAtLeast(0)
+            return total.coerceIn(0, MAX_TIMER_SECONDS)
+        }
+
+        fun formatDurationLabel(totalSeconds: Int, neverLabel: String = "永不"): String {
+            val clamped = totalSeconds.coerceIn(0, MAX_TIMER_SECONDS)
+            if (clamped == 0) return neverLabel
+            val (h, m, s) = splitHms(clamped)
+            return buildString {
+                if (h > 0) append("$h 小時")
+                if (m > 0) {
+                    if (isNotEmpty()) append(" ")
+                    append("$m 分")
+                }
+                if (s > 0) {
+                    if (isNotEmpty()) append(" ")
+                    append("$s 秒")
+                }
+            }
+        }
+    }
 }

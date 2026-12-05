@@ -3,6 +3,8 @@ package com.example.data
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class ConversationSummary(
     val conversationKey: String,
@@ -34,6 +36,8 @@ class MessageRepository(
     private val chatControlDao: ChatControlDao,
     private val pendingIntentStore: PendingIntentStore,
 ) {
+    private val recordMutex = Mutex()
+
     val allMessages: Flow<List<MessageRecord>> = messageDao.observeAllMessages()
 
     val totalMessageCount: Flow<Int> = messageDao.observeTotalCount()
@@ -109,67 +113,99 @@ class MessageRepository(
         messageDao.getUnreadMessagesForConversation(conversationKey, limit)
             .sortedWith(compareBy<MessageRecord> { it.timestamp }.thenBy { it.id })
 
+    suspend fun getUnreadCountForConversation(conversationKey: String): Int =
+        messageDao.getUnreadCountForConversation(conversationKey)
+
+    suspend fun resolveCanonicalConversation(
+        source: AppSource,
+        senderName: String,
+        isGroupChat: Boolean,
+    ): Pair<String, String> {
+        val cleanName = senderName.trim()
+        val exactKey = buildConversationKey(source, cleanName)
+        if (!isGroupChat || cleanName.isEmpty()) {
+            return exactKey to cleanName
+        }
+
+        if (chatControlDao.getControl(exactKey) != null) {
+            return exactKey to cleanName
+        }
+
+        val normalizedIncoming = normalizeGroupNameForMatching(cleanName)
+        if (normalizedIncoming.isNotEmpty()) {
+            val matchingExisting = chatControlDao.getGroupControlsBySource(source).firstOrNull { existing ->
+                normalizeGroupNameForMatching(existing.senderName).equals(normalizedIncoming, ignoreCase = true)
+            }
+            if (matchingExisting != null) {
+                return matchingExisting.conversationKey to matchingExisting.senderName
+            }
+        }
+        return exactKey to cleanName
+    }
+
     suspend fun recordIncomingBatch(
         conversationKey: String,
         payloads: List<IncomingMessagePayload>,
     ): List<MessageRecord> {
         if (payloads.isEmpty()) return emptyList()
-        val existingRecent = messageDao.getRecentMessagesForConversation(conversationKey, limit = 15)
+        return recordMutex.withLock {
+            val existingRecent = messageDao.getRecentMessagesForConversation(conversationKey, limit = 15)
 
-        val toInsert = mutableListOf<MessageRecord>()
-        for (payload in payloads) {
-            val cleanText = payload.messageText.trim()
-            if (cleanText.isEmpty()) continue
+            val toInsert = mutableListOf<MessageRecord>()
+            for (payload in payloads) {
+                val cleanText = payload.messageText.trim()
+                if (cleanText.isEmpty()) continue
+                val cleanSub = payload.subSender?.trim()?.takeIf { it.isNotEmpty() }
 
-            val isDuplicate = existingRecent.any { existing ->
-                val sameContent = existing.messageText == cleanText && existing.subSender == payload.subSender
-                if (!sameContent) {
-                    false
-                } else if (payload.fromMultiLineStyle) {
-                    kotlin.math.abs(payload.timestamp - existing.timestamp) <= 10 * 60 * 1000L
-                } else {
-                    kotlin.math.abs(payload.timestamp - existing.timestamp) <= 1500L
+                val isDuplicate = existingRecent.any { existing ->
+                    val sameContent = existing.messageText == cleanText && existing.subSender == cleanSub
+                    if (!sameContent) {
+                        false
+                    } else if (payload.fromMultiLineStyle) {
+                        kotlin.math.abs(payload.timestamp - existing.timestamp) <= 10 * 60 * 1000L
+                    } else {
+                        kotlin.math.abs(payload.timestamp - existing.timestamp) <= 4_000L
+                    }
+                } || toInsert.any { pending ->
+                    pending.messageText == cleanText &&
+                        pending.subSender == cleanSub &&
+                        kotlin.math.abs(payload.timestamp - pending.timestamp) <= 1_000L
                 }
-            } || toInsert.any { pending ->
-                pending.messageText == cleanText &&
-                    pending.subSender == payload.subSender &&
-                    kotlin.math.abs(payload.timestamp - pending.timestamp) <= 1000L
+
+                if (!isDuplicate) {
+                    toInsert.add(
+                        MessageRecord(
+                            conversationKey = conversationKey,
+                            source = payload.source,
+                            senderName = payload.senderName.trim(),
+                            subSender = cleanSub,
+                            messageText = cleanText,
+                            packageName = payload.packageName,
+                            timestamp = payload.timestamp,
+                            isRead = false,
+                            isGroupChat = payload.isGroupChat || cleanSub != null,
+                        ),
+                    )
+                }
             }
 
-            if (!isDuplicate) {
-                val cleanSub = payload.subSender?.trim()?.takeIf { it.isNotEmpty() }
-                toInsert.add(
-                    MessageRecord(
+            if (toInsert.isNotEmpty()) {
+                messageDao.insertAndTrim(toInsert, MessageDao.MAX_RETAINED_MESSAGES)
+                val latest = toInsert.last()
+                val existingControl = chatControlDao.getControl(conversationKey)
+                chatControlDao.upsert(
+                    ChatControlEntity(
                         conversationKey = conversationKey,
-                        source = payload.source,
-                        senderName = payload.senderName.trim(),
-                        subSender = cleanSub,
-                        messageText = cleanText,
-                        packageName = payload.packageName,
-                        timestamp = payload.timestamp,
-                        isRead = false,
-                        isGroupChat = payload.isGroupChat || cleanSub != null,
+                        senderName = latest.senderName,
+                        source = latest.source,
+                        isGroupChat = (existingControl?.isGroupChat == true) || toInsert.any { it.isGroupChat },
+                        enhancedNotificationEnabled = existingControl?.enhancedNotificationEnabled ?: true,
+                        updatedAt = latest.timestamp,
                     ),
                 )
             }
+            toInsert
         }
-
-        if (toInsert.isNotEmpty()) {
-            messageDao.insertAndTrim(toInsert, MessageDao.MAX_RETAINED_MESSAGES)
-            val latest = toInsert.last()
-            val existingControl = chatControlDao.getControl(conversationKey)
-            chatControlDao.upsert(
-                ChatControlEntity(
-                    conversationKey = conversationKey,
-                    senderName = latest.senderName,
-                    source = latest.source,
-                    isGroupChat = (existingControl?.isGroupChat == true) || toInsert.any { it.isGroupChat },
-                    enhancedNotificationEnabled = existingControl?.enhancedNotificationEnabled ?: true,
-                    updatedAt = latest.timestamp,
-                ),
-            )
-        }
-        return toInsert
     }
 
     suspend fun getAllUnreadMessageIds(): List<Long> = messageDao.getAllUnreadMessageIds()
@@ -205,9 +241,14 @@ class MessageRepository(
 
     companion object {
         const val MAX_RETAINED_MESSAGES = MessageDao.MAX_RETAINED_MESSAGES
+        private val GROUP_MEMBER_COUNT_SUFFIX_REGEX = Regex("""\s*[(\（]\d+[)\）]\s*$""")
 
         fun buildConversationKey(source: AppSource, senderName: String): String {
             return "${source.name}:${senderName.trim()}"
+        }
+
+        fun normalizeGroupNameForMatching(name: String): String {
+            return name.trim().replace(GROUP_MEMBER_COUNT_SUFFIX_REGEX, "").trim()
         }
     }
 }

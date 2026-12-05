@@ -117,11 +117,13 @@ class TestMessageSimulator(
             ),
         )
 
+        val prefs = preferencesRepository.preferencesFlow.first()
+        if (!prefs.captureGroupsEnabled) return
+
         messageRepository.recordIncomingBatch(key, payloads)
         val enhancedEnabled = messageRepository.isEnhancedNotificationEnabled(key)
         if (!enhancedEnabled) return
 
-        val prefs = preferencesRepository.preferencesFlow.first()
         if (prefs.showStackedNotificationEnabled || prefs.replaceOriginalNotification) {
             val useQuiet = when {
                 prefs.keepOriginalNotification && prefs.replaceOriginalNotification -> true

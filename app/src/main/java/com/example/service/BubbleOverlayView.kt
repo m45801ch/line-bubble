@@ -13,6 +13,8 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -43,8 +45,10 @@ data class ActiveBubbleState(
     val isMessageAutoHidden: Boolean = false,
     val isEdgeDocked: Boolean = false,
     val dockedRightEdge: Boolean = false,
+    val showMessageOnLeft: Boolean = false,
     val offsetXDp: Float = 24f,
     val offsetYDp: Float = 84f,
+    val isGroupChat: Boolean = false,
 )
 
 @SuppressLint("ViewConstructor")
@@ -61,11 +65,15 @@ class BubbleOverlayView(
 
     private var currentPrefs = BubblePreferences()
     private var currentState: ActiveBubbleState? = null
+    private var currentMessageOnLeft = false
 
     private val density = context.resources.displayMetrics.density
+    private val normalPadPx = (12 * density).toInt()
+    private val cardGapPx = (10 * density).toInt()
     private val swipeThresholdPx = 44f * density
     private val hintThresholdPx = 18f * density
     private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val holdCancelSlopPx = maxOf(touchSlopPx * 1.4f, 14f * density)
 
     private val rootColumn: LinearLayout
     private val bubbleRow: LinearLayout
@@ -74,19 +82,37 @@ class BubbleOverlayView(
     private val senderTextView: TextView
     private val messageTextView: TextView
     private val actionHintView: TextView
-    private val edgeHandleView: TextView
+    private val edgeAvatarView: DockedEdgeAvatarView
 
     private var downRawX = 0f
     private var downRawY = 0f
+    private var lastRawX = 0f
+    private var lastRawY = 0f
+    private var dragAnchorRawX = 0f
+    private var dragAnchorRawY = 0f
     private var downTimeMs = 0L
     private var isDragging = false
-    private var isRepositionDrag = false
+    private var isDragUnlocked = false
+    private var hasMovedPastHoldSlop = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val longPressUnlockRunnable = Runnable {
+        if (!hasMovedPastHoldSlop && !isDragUnlocked) {
+            isDragUnlocked = true
+            dragAnchorRawX = lastRawX
+            dragAnchorRawY = lastRawY
+            BubbleHaptics.vibrateDragUnlocked(context, this)
+            bubbleRow.animate().cancel()
+            bubbleRow.animate().scaleX(1.06f).scaleY(1.06f).setDuration(100L).start()
+            actionHintView.text = "已解鎖移動，可拖移位置"
+            actionHintView.visibility = View.VISIBLE
+        }
+    }
 
     init {
         clipChildren = false
         clipToPadding = false
-        val pad = (12 * density).toInt()
-        setPadding(pad, pad, pad, pad)
+        setPadding(normalPadPx, normalPadPx, normalPadPx, normalPadPx)
 
         rootColumn = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -176,16 +202,11 @@ class BubbleOverlayView(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                marginStart = (10 * density).toInt()
+                marginStart = cardGapPx
             },
         )
 
-        edgeHandleView = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            elevation = 6f * density
+        edgeAvatarView = DockedEdgeAvatarView(context).apply {
             visibility = View.GONE
             setOnClickListener {
                 onTapEdgeHandle()
@@ -194,10 +215,50 @@ class BubbleOverlayView(
 
         rootColumn.addView(bubbleRow)
         addView(rootColumn)
-        addView(
-            edgeHandleView,
-            LayoutParams((28 * density).toInt(), (56 * density).toInt()),
+        addView(edgeAvatarView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+    }
+
+    fun avatarBoxSizePx(): Int {
+        val fromLp = avatarView.layoutParams?.width ?: 0
+        return if (fromLp > 0) fromLp else (currentPrefs.bubbleSizeDp.coerceIn(44, 88) * density).toInt()
+    }
+
+    fun computeAvatarLeftOffsetInViewPx(maxScreenW: Int, maxScreenH: Int): Int {
+        if (currentState?.isEdgeDocked == true) return 0
+        measure(
+            MeasureSpec.makeMeasureSpec(maxScreenW, MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(maxScreenH, MeasureSpec.AT_MOST),
         )
+        return if (currentMessageOnLeft) {
+            (measuredWidth - paddingRight - avatarBoxSizePx()).coerceAtLeast(0)
+        } else {
+            paddingLeft
+        }
+    }
+
+    private fun applyMessageSide(onLeft: Boolean) {
+        if (currentMessageOnLeft == onLeft) return
+        currentMessageOnLeft = onLeft
+        rootColumn.gravity = if (onLeft) Gravity.END else Gravity.START
+
+        bubbleRow.removeAllViews()
+        val avatarLp = avatarView.layoutParams as? LinearLayout.LayoutParams
+            ?: LinearLayout.LayoutParams(avatarBoxSizePx(), avatarBoxSizePx())
+        val cardLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        )
+        if (onLeft) {
+            cardLp.marginStart = 0
+            cardLp.marginEnd = cardGapPx
+            bubbleRow.addView(messageCard, cardLp)
+            bubbleRow.addView(avatarView, avatarLp)
+        } else {
+            cardLp.marginStart = cardGapPx
+            cardLp.marginEnd = 0
+            bubbleRow.addView(avatarView, avatarLp)
+            bubbleRow.addView(messageCard, cardLp)
+        }
     }
 
     fun bind(state: ActiveBubbleState, prefs: BubblePreferences) {
@@ -212,53 +273,59 @@ class BubbleOverlayView(
             avatarView.layoutParams = lp
         }
 
+        val isGroupBubble = state.isGroupChat || !state.subSender.isNullOrBlank()
         avatarView.update(
             source = state.source,
             senderName = state.senderName,
             unreadCount = state.unreadCount,
             bitmap = state.avatarBitmap,
+            isGroupChat = isGroupBubble,
         )
 
         if (state.isEdgeDocked) {
+            setPadding(0, 0, 0, 0)
             rootColumn.visibility = View.GONE
-            edgeHandleView.visibility = View.VISIBLE
-            val dockedHeightDp = prefs.dockedSizeDp.coerceIn(32, 80)
-            val dockedWidthDp = (dockedHeightDp * 0.56f).coerceIn(22f, 44f)
-            val dockW = (dockedWidthDp * density).toInt()
-            val dockH = (dockedHeightDp * density).toInt()
-            val edgeLp = edgeHandleView.layoutParams as LayoutParams
-            if (edgeLp.width != dockW || edgeLp.height != dockH) {
-                edgeLp.width = dockW
-                edgeLp.height = dockH
-                edgeHandleView.layoutParams = edgeLp
+            edgeAvatarView.visibility = View.VISIBLE
+            edgeAvatarView.update(
+                source = state.source,
+                senderName = state.senderName,
+                unreadCount = state.unreadCount,
+                bitmap = state.avatarBitmap,
+                dockRight = state.dockedRightEdge,
+                dockedSizeDp = prefs.dockedSizeDp.coerceIn(32, 80),
+                isGroupChat = isGroupBubble,
+            )
+            val edgeLp = edgeAvatarView.layoutParams as LayoutParams
+            val targetW = edgeAvatarView.desiredWidthPx()
+            val targetH = edgeAvatarView.desiredHeightPx()
+            if (edgeLp.width != targetW || edgeLp.height != targetH) {
+                edgeLp.width = targetW
+                edgeLp.height = targetH
+                edgeAvatarView.layoutParams = edgeLp
             }
-            edgeHandleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, (dockedHeightDp * 0.30f).coerceIn(11f, 22f))
-
-            val accent = if (state.source == AppSource.LINE) {
-                PreviewNotificationManager.COLOR_LINE_GREEN
-            } else {
-                PreviewNotificationManager.COLOR_WORKS_BLUE
-            }
-            val r = (dockedWidthDp * 0.65f) * density
-            val radii = if (state.dockedRightEdge) {
-                floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
-            } else {
-                floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
-            }
-            edgeHandleView.background = GradientDrawable().apply {
-                cornerRadii = radii
-                setColor(accent)
-            }
-            edgeHandleView.text = if (state.dockedRightEdge) "‹" else "›"
         } else {
-            edgeHandleView.visibility = View.GONE
+            setPadding(normalPadPx, normalPadPx, normalPadPx, normalPadPx)
+            edgeAvatarView.visibility = View.GONE
             rootColumn.visibility = View.VISIBLE
+            applyMessageSide(state.showMessageOnLeft)
 
             val showMsg = (state.showMessageOverride ?: prefs.showMessageContent) && !state.isMessageAutoHidden
             messageCard.visibility = if (showMsg) View.VISIBLE else View.GONE
 
             val sourceDot = if (state.source == AppSource.LINE) "LINE" else "LINE WORKS"
-            senderTextView.text = "${state.senderName} · $sourceDot"
+            val isGroupBubble = state.isGroupChat || !state.subSender.isNullOrBlank()
+            senderTextView.text = if (isGroupBubble) {
+                "${state.senderName} · 群組 · $sourceDot"
+            } else {
+                "${state.senderName} · $sourceDot"
+            }
+            senderTextView.setTextColor(
+                when {
+                    isGroupBubble -> 0xFF7C3AED.toInt()
+                    state.source == AppSource.LINE -> 0xFF06C755.toInt()
+                    else -> 0xFF1677FF.toInt()
+                },
+            )
             messageTextView.text = buildString {
                 state.subSender?.let { append("$it：") }
                 append(state.latestMessage)
@@ -272,6 +339,11 @@ class BubbleOverlayView(
         actionHintView.visibility = View.GONE
     }
 
+    override fun onDetachedFromWindow() {
+        mainHandler.removeCallbacks(longPressUnlockRunnable)
+        super.onDetachedFromWindow()
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (currentState?.isEdgeDocked == true) {
             return super.onTouchEvent(event)
@@ -281,81 +353,105 @@ class BubbleOverlayView(
             MotionEvent.ACTION_DOWN -> {
                 downRawX = event.rawX
                 downRawY = event.rawY
+                lastRawX = event.rawX
+                lastRawY = event.rawY
+                dragAnchorRawX = event.rawX
+                dragAnchorRawY = event.rawY
                 downTimeMs = System.currentTimeMillis()
                 isDragging = false
-                isRepositionDrag = false
+                isDragUnlocked = false
+                hasMovedPastHoldSlop = false
+                mainHandler.removeCallbacks(longPressUnlockRunnable)
+                mainHandler.postDelayed(longPressUnlockRunnable, BubbleHaptics.LONG_PRESS_UNLOCK_MS)
                 onInteractionStart()
                 return true
             }
 
             MotionEvent.ACTION_MOVE -> {
+                lastRawX = event.rawX
+                lastRawY = event.rawY
                 val dx = event.rawX - downRawX
                 val dy = event.rawY - downRawY
                 val dist = hypot(dx, dy)
-                val elapsed = System.currentTimeMillis() - downTimeMs
 
+                if (isDragUnlocked) {
+                    val dragDx = event.rawX - dragAnchorRawX
+                    val dragDy = event.rawY - dragAnchorRawY
+                    if (hypot(dragDx, dragDy) > touchSlopPx) {
+                        isDragging = true
+                        actionHintView.visibility = View.GONE
+                    }
+                    onDragMoved(dragDx, dragDy, false)
+                    return true
+                }
+
+                if (dist > holdCancelSlopPx) {
+                    hasMovedPastHoldSlop = true
+                    mainHandler.removeCallbacks(longPressUnlockRunnable)
+                }
                 if (dist > touchSlopPx) {
                     isDragging = true
                 }
                 if (isDragging) {
-                    if (elapsed >= 240L || isRepositionDrag) {
-                        isRepositionDrag = true
-                        actionHintView.visibility = View.GONE
-                        bubbleRow.scaleX = 1.04f
-                        bubbleRow.scaleY = 1.04f
-                        onDragMoved(dx, dy, false)
+                    val previewDx = (dx * 0.22f).coerceIn(-24f * density, 24f * density)
+                    val previewDy = (dy * 0.22f).coerceIn(-24f * density, 24f * density)
+                    onSwipePreviewOffset(previewDx, previewDy, false)
+                    val direction = resolveDirection(dx, dy)
+                    val action = currentPrefs.actionFor(direction)
+                    if (dist >= hintThresholdPx && action != BubbleSwipeAction.NONE) {
+                        actionHintView.text = "${direction.arrow} ${action.label}"
+                        actionHintView.visibility = View.VISIBLE
                     } else {
-                        val previewDx = (dx * 0.22f).coerceIn(-24f * density, 24f * density)
-                        val previewDy = (dy * 0.22f).coerceIn(-24f * density, 24f * density)
-                        onSwipePreviewOffset(previewDx, previewDy, false)
-                        val direction = resolveDirection(dx, dy)
-                        val action = currentPrefs.actionFor(direction)
-                        if (dist >= hintThresholdPx && action != BubbleSwipeAction.NONE) {
-                            actionHintView.text = "${direction.arrow} ${action.label}"
-                            actionHintView.visibility = View.VISIBLE
-                        } else {
-                            actionHintView.visibility = View.GONE
-                        }
+                        actionHintView.visibility = View.GONE
                     }
                 }
                 return true
             }
 
             MotionEvent.ACTION_UP -> {
+                mainHandler.removeCallbacks(longPressUnlockRunnable)
                 val dx = event.rawX - downRawX
                 val dy = event.rawY - downRawY
                 val dist = hypot(dx, dy)
                 val elapsed = System.currentTimeMillis() - downTimeMs
 
                 actionHintView.visibility = View.GONE
+                bubbleRow.animate().cancel()
                 bubbleRow.scaleX = 1f
                 bubbleRow.scaleY = 1f
 
-                if (isRepositionDrag) {
-                    onDragMoved(dx, dy, true)
+                if (isDragUnlocked) {
+                    val dragDx = event.rawX - dragAnchorRawX
+                    val dragDy = event.rawY - dragAnchorRawY
+                    onDragMoved(dragDx, dragDy, true)
                     onInteractionCancel()
-                } else if (elapsed < 260L && dist >= swipeThresholdPx) {
+                } else if (isDragging && dist >= swipeThresholdPx) {
                     val direction = resolveDirection(dx, dy)
                     val action = currentPrefs.actionFor(direction)
                     onSwipePreviewOffset(0f, 0f, true)
                     onSwipeAction(direction, action)
-                } else if (!isDragging && dist < touchSlopPx) {
+                } else if (!isDragging && dist < touchSlopPx && elapsed < 500L) {
                     onSwipePreviewOffset(0f, 0f, true)
                     onTapBubble()
-                } else if (dist >= touchSlopPx) {
-                    onDragMoved(dx, dy, true)
-                    onInteractionCancel()
                 } else {
                     onSwipePreviewOffset(0f, 0f, true)
                     onInteractionCancel()
                 }
+                isDragUnlocked = false
+                isDragging = false
+                hasMovedPastHoldSlop = false
                 return true
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                mainHandler.removeCallbacks(longPressUnlockRunnable)
                 actionHintView.visibility = View.GONE
+                bubbleRow.animate().cancel()
                 bubbleRow.scaleX = 1f
                 bubbleRow.scaleY = 1f
+                isDragUnlocked = false
+                isDragging = false
+                hasMovedPastHoldSlop = false
                 onSwipePreviewOffset(0f, 0f, true)
                 onInteractionCancel()
                 return true
@@ -377,6 +473,7 @@ class BubbleOverlayView(
         private var initial: String = "L"
         private var unreadCount: Int = 1
         private var avatarBitmap: Bitmap? = null
+        private var isGroupChat: Boolean = false
 
         private val density = context.resources.displayMetrics.density
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -413,11 +510,13 @@ class BubbleOverlayView(
             senderName: String,
             unreadCount: Int,
             bitmap: Bitmap?,
+            isGroupChat: Boolean = false,
         ) {
             this.source = source
             this.initial = senderName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
             this.unreadCount = unreadCount
             this.avatarBitmap = bitmap
+            this.isGroupChat = isGroupChat
             if (bitmap != null && !bitmap.isRecycled) {
                 bitmapPaint.shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
             } else {
@@ -436,10 +535,10 @@ class BubbleOverlayView(
 
             initialPaint.textSize = (radius * 0.72f).coerceAtLeast(12f * density)
 
-            val accent = if (source == AppSource.LINE) {
-                PreviewNotificationManager.COLOR_LINE_GREEN
-            } else {
-                PreviewNotificationManager.COLOR_WORKS_BLUE
+            val accent = when {
+                isGroupChat -> 0xFF7C3AED.toInt()
+                source == AppSource.LINE -> PreviewNotificationManager.COLOR_LINE_GREEN
+                else -> PreviewNotificationManager.COLOR_WORKS_BLUE
             }
 
             bgPaint.color = accent
@@ -491,6 +590,152 @@ class BubbleOverlayView(
                 val label = if (unreadCount > 99) "99" else unreadCount.toString()
                 val textY = badgeCy - (badgeTextPaint.descent() + badgeTextPaint.ascent()) / 2f
                 canvas.drawText(label, badgeCx, textY, badgeTextPaint)
+            }
+        }
+    }
+
+    /**
+     * Renders the sender's original circular avatar partially tucked against the left or right
+     * edge of the screen so it appears cleanly clipped at the screen border when edge-docked.
+     */
+    private class DockedEdgeAvatarView(context: Context) : View(context) {
+        private var source: AppSource = AppSource.LINE
+        private var initial: String = "L"
+        private var unreadCount: Int = 1
+        private var avatarBitmap: Bitmap? = null
+        private var dockRight: Boolean = false
+        private var dockedSizeDp: Int = 46
+        private var isGroupChat: Boolean = false
+
+        private val density = context.resources.displayMetrics.density
+        private val edgePadPx = 3f * density
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f * density
+        }
+        private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val silhouettePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+        }
+        private val initialPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFEF4444.toInt()
+        }
+        private val dotBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+        }
+        private val shaderMatrix = Matrix()
+
+        fun update(
+            source: AppSource,
+            senderName: String,
+            unreadCount: Int,
+            bitmap: Bitmap?,
+            dockRight: Boolean,
+            dockedSizeDp: Int,
+            isGroupChat: Boolean = false,
+        ) {
+            this.source = source
+            this.initial = senderName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+            this.unreadCount = unreadCount
+            this.avatarBitmap = bitmap
+            this.dockRight = dockRight
+            this.dockedSizeDp = dockedSizeDp.coerceIn(32, 80)
+            this.isGroupChat = isGroupChat
+            if (bitmap != null && !bitmap.isRecycled) {
+                bitmapPaint.shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            } else {
+                bitmapPaint.shader = null
+            }
+            requestLayout()
+            invalidate()
+        }
+
+        fun desiredWidthPx(): Int {
+            val diameterPx = dockedSizeDp * density
+            return (diameterPx * 0.62f + edgePadPx).toInt().coerceAtLeast((22 * density).toInt())
+        }
+
+        fun desiredHeightPx(): Int {
+            val diameterPx = dockedSizeDp * density
+            return (diameterPx + edgePadPx * 2f).toInt().coerceAtLeast((36 * density).toInt())
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(desiredWidthPx(), desiredHeightPx())
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val diameterPx = dockedSizeDp * density
+            val strokeHalf = ringPaint.strokeWidth / 2f
+            val radius = (diameterPx / 2f) - strokeHalf
+            if (radius <= 0f) return
+
+            val cy = height / 2f
+            // Position the circle center so ~38% extends past the screen-edge side and is clipped cleanly
+            val cx = if (dockRight) {
+                edgePadPx + strokeHalf + radius
+            } else {
+                width - edgePadPx - strokeHalf - radius
+            }
+
+            val accent = when {
+                isGroupChat -> 0xFF7C3AED.toInt()
+                source == AppSource.LINE -> PreviewNotificationManager.COLOR_LINE_GREEN
+                else -> PreviewNotificationManager.COLOR_WORKS_BLUE
+            }
+
+            bgPaint.color = accent
+            canvas.drawCircle(cx, cy, radius, bgPaint)
+
+            val bmp = avatarBitmap
+            val shader = bitmapPaint.shader
+            if (bmp != null && !bmp.isRecycled && shader != null) {
+                val scale = maxOf((radius * 2f) / bmp.width, (radius * 2f) / bmp.height)
+                shaderMatrix.reset()
+                shaderMatrix.setScale(scale, scale)
+                shaderMatrix.postTranslate(
+                    cx - (bmp.width * scale) / 2f,
+                    cy - (bmp.height * scale) / 2f,
+                )
+                shader.setLocalMatrix(shaderMatrix)
+                canvas.drawCircle(cx, cy, (radius - strokeHalf).coerceAtLeast(1f), bitmapPaint)
+            } else {
+                silhouettePaint.alpha = 52
+                canvas.drawCircle(cx, cy - radius * 0.18f, radius * 0.28f, silhouettePaint)
+                val arcRect = RectF(
+                    cx - radius * 0.56f,
+                    cy + radius * 0.14f,
+                    cx + radius * 0.56f,
+                    cy + radius * 1.05f,
+                )
+                canvas.drawArc(arcRect, 180f, 180f, true, silhouettePaint)
+
+                initialPaint.textSize = (radius * 0.72f).coerceAtLeast(11f * density)
+                val textCenterX = if (dockRight) cx - radius * 0.22f else cx + radius * 0.22f
+                val baseline = cy - (initialPaint.descent() + initialPaint.ascent()) / 2f
+                canvas.drawText(initial, textCenterX, baseline, initialPaint)
+            }
+
+            ringPaint.color = accent
+            canvas.drawCircle(cx, cy, radius, ringPaint)
+
+            if (unreadCount > 0) {
+                val dotR = (radius * 0.22f).coerceIn(4f * density, 6.5f * density)
+                val dotCx = if (dockRight) {
+                    (edgePadPx + dotR + 2f * density).coerceAtMost(width - dotR - 2f * density)
+                } else {
+                    (width - edgePadPx - dotR - 2f * density).coerceAtLeast(dotR + 2f * density)
+                }
+                val dotCy = (edgePadPx + dotR + 2f * density).coerceAtMost(height - dotR - 2f * density)
+                canvas.drawCircle(dotCx, dotCy, dotR + 1.4f * density, dotBorderPaint)
+                canvas.drawCircle(dotCx, dotCy, dotR, badgePaint)
             }
         }
     }

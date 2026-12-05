@@ -2,11 +2,13 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.LinePreviewApp
 import com.example.data.AppSource
+import com.example.data.AvatarStore
 import com.example.data.BubbleSwipeAction
 import com.example.data.ConversationSummary
 import com.example.data.MessageRecord
@@ -49,13 +51,15 @@ data class MainUiState(
     val chatControls: List<ChatControlEntity> = emptyList(),
     val totalMessageCount: Int = 0,
     val maxRetentionCount: Int = MessageRepository.MAX_RETAINED_MESSAGES,
-    val selectedFilter: SourceFilter = SourceFilter.ALL,
+    val selectedFilter: SourceFilter = SourceFilter.LINE,
     val searchQuery: String = "",
     val preferences: UserPreferences = UserPreferences(),
     val permissionStatus: PermissionStatus = PermissionStatus(),
     val highlightedUnreadIds: Set<Long> = emptySet(),
+    val avatarBitmaps: Map<String, Bitmap> = emptyMap(),
     val showLineTabItem: Boolean = true,
     val showWorksTabItem: Boolean = true,
+    val showGroupsTabItem: Boolean = true,
     val isLoading: Boolean = true,
 )
 
@@ -69,7 +73,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val avatarStore = app.avatarStore
     private val testMessageSimulator = app.testMessageSimulator
 
-    private val selectedFilter = MutableStateFlow(SourceFilter.ALL)
+    private val selectedFilter = MutableStateFlow(SourceFilter.LINE)
     private val searchQuery = MutableStateFlow("")
     private val permissionStatus = MutableStateFlow(readPermissionStatus(application))
     private val sessionHighlightedUnreadIds = MutableStateFlow<Set<Long>>(emptySet())
@@ -91,35 +95,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             selectedFilter,
             searchQuery,
             permissionStatus,
-            sessionHighlightedUnreadIds,
-        ) { prefs, filter, query, perms, sessionUnreadIds ->
-            FilterParams(prefs, filter, query, perms, sessionUnreadIds)
+            combine(sessionHighlightedUnreadIds, avatarStore.versionFlow) { unreadIds, avatarVersion ->
+                unreadIds to avatarVersion
+            },
+        ) { prefs, filter, query, perms, (sessionUnreadIds, avatarVersion) ->
+            FilterParams(prefs, filter, query, perms, sessionUnreadIds, avatarVersion)
         },
-    ) { allMessages, summaries, totalCount, controls, (prefs, filter, query, perms, sessionUnreadIds) ->
+    ) { allMessages, summaries, totalCount, controls, (prefs, filter, query, perms, sessionUnreadIds, _) ->
         val trimmedQuery = query.trim()
 
-        val showLineItem = prefs.captureLineEnabled && perms.isLineInstalled
-        val showWorksItem = prefs.captureLineWorksEnabled && perms.isLineWorksInstalled
+        val showLineItem = prefs.captureLineEnabled
+        val showWorksItem = prefs.captureLineWorksEnabled &&
+            (perms.isLineWorksInstalled || summaries.any { it.source == AppSource.LINE_WORKS && !it.isGroupChat })
+        val showGroupsItem = prefs.captureGroupsEnabled
 
-        val effectiveFilter = when {
-            filter == SourceFilter.LINE && !showLineItem -> SourceFilter.ALL
-            filter == SourceFilter.LINE_WORKS && !showWorksItem -> SourceFilter.ALL
-            else -> filter
-        }
+        val effectiveFilter = resolveEffectiveFilter(
+            selected = filter,
+            showLineItem = showLineItem,
+            showWorksItem = showWorksItem,
+            showGroupsItem = showGroupsItem,
+        )
 
         val activeSourceSummaries = summaries.filter { summary ->
-            when (summary.source) {
+            val sourceEnabled = when (summary.source) {
                 AppSource.LINE -> prefs.captureLineEnabled
                 AppSource.LINE_WORKS -> prefs.captureLineWorksEnabled
             }
+            sourceEnabled && (!summary.isGroupChat || prefs.captureGroupsEnabled)
         }
 
-        val filteredBySource = when (effectiveFilter) {
-            SourceFilter.ALL -> activeSourceSummaries
-            SourceFilter.LINE -> activeSourceSummaries.filter { it.source == AppSource.LINE }
-            SourceFilter.LINE_WORKS -> activeSourceSummaries.filter { it.source == AppSource.LINE_WORKS }
-            SourceFilter.GROUPS -> activeSourceSummaries.filter { it.isGroupChat }
-        }
+        val filteredBySource = filterConversationsByTab(activeSourceSummaries, effectiveFilter)
 
         val filteredConversations = if (trimmedQuery.isEmpty()) {
             filteredBySource
@@ -153,6 +158,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val combinedHighlightedIds = sessionUnreadIds + allMessages.asSequence().filter { !it.isRead }.map { it.id }
+        val conversationKeys = summaries.map { it.conversationKey }
+        val memberAvatarKeys = summaries.flatMap { summary ->
+            summary.groupMembers.flatMap { member ->
+                listOf(
+                    AvatarStore.buildMemberAvatarKey(summary.conversationKey, member),
+                    MessageRepository.buildConversationKey(summary.source, member),
+                )
+            }
+        }
+        val avatarBitmaps = avatarStore.snapshotForKeys(conversationKeys + memberAvatarKeys)
 
         MainUiState(
             conversations = filteredConversations,
@@ -164,8 +179,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             preferences = prefs,
             permissionStatus = perms,
             highlightedUnreadIds = combinedHighlightedIds,
+            avatarBitmaps = avatarBitmaps,
             showLineTabItem = showLineItem,
             showWorksTabItem = showWorksItem,
+            showGroupsTabItem = showGroupsItem,
             isLoading = false,
         )
     }.stateIn(
@@ -291,6 +308,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setCaptureLineWorksEnabled(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setCaptureLineWorksEnabled(enabled) }
+    }
+
+    fun setCaptureGroupsEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setCaptureGroupsEnabled(enabled) }
     }
 
     fun setShowStackedNotificationEnabled(enabled: Boolean) {
@@ -528,5 +549,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val searchQuery: String,
         val permissions: PermissionStatus,
         val sessionUnreadIds: Set<Long>,
+        val avatarVersion: Long,
     )
+
+    companion object {
+        fun resolveEffectiveFilter(
+            selected: SourceFilter,
+            showLineItem: Boolean,
+            showWorksItem: Boolean,
+            showGroupsItem: Boolean,
+        ): SourceFilter = when {
+            selected == SourceFilter.LINE && !showLineItem -> SourceFilter.ALL
+            selected == SourceFilter.LINE_WORKS && !showWorksItem -> SourceFilter.ALL
+            selected == SourceFilter.GROUPS && !showGroupsItem -> SourceFilter.ALL
+            else -> selected
+        }
+
+        fun filterConversationsByTab(
+            summaries: List<ConversationSummary>,
+            filter: SourceFilter,
+        ): List<ConversationSummary> = when (filter) {
+            SourceFilter.ALL -> summaries
+            SourceFilter.LINE -> summaries.filter { it.source == AppSource.LINE && !it.isGroupChat }
+            SourceFilter.LINE_WORKS -> summaries.filter { it.source == AppSource.LINE_WORKS && !it.isGroupChat }
+            SourceFilter.GROUPS -> summaries.filter { it.isGroupChat }
+        }
+    }
 }

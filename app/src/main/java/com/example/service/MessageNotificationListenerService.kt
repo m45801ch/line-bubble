@@ -11,6 +11,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.example.LinePreviewApp
 import com.example.data.AppSource
+import com.example.data.AvatarStore
 import com.example.data.MessageRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,10 +20,24 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 
 class MessageNotificationListenerService : NotificationListenerService() {
 
+    private data class ActiveNotificationSignature(
+        val conversationKey: String,
+        val messageCount: Int,
+        val signatureHash: Int,
+    )
+
+    private data class GroupShortcutBinding(
+        val conversationKey: String,
+        val senderName: String,
+    )
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val activeNotificationSignatures = ConcurrentHashMap<String, ActiveNotificationSignature>()
+    private val groupShortcutBindings = ConcurrentHashMap<String, GroupShortcutBinding>()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -48,6 +63,11 @@ class MessageNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
         handleNotificationPosted(sbn, rankingMap)
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        sbn?.key?.let { activeNotificationSignatures.remove(it) }
+        super.onNotificationRemoved(sbn)
     }
 
     private fun handleNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
@@ -78,21 +98,101 @@ class MessageNotificationListenerService : NotificationListenerService() {
                 return@launch
             }
 
-            val extracted = NotificationContentExtractor.extract(sbn) ?: return@launch
-            val conversationKey = MessageRepository.buildConversationKey(
-                source = extracted.source,
-                senderName = extracted.senderName,
+            val rawExtracted = NotificationContentExtractor.extract(sbn) ?: return@launch
+            val shortcutMapKey = rawExtracted.shortcutId?.let { "${rawExtracted.source.name}:$it" }
+            val knownShortcutGroup = shortcutMapKey?.let { groupShortcutBindings[it] }
+
+            val isGroupResolved = rawExtracted.isGroupChat || knownShortcutGroup != null
+            val sourceEnabled = when (rawExtracted.source) {
+                AppSource.LINE -> prefs.captureLineEnabled
+                AppSource.LINE_WORKS -> prefs.captureLineWorksEnabled
+            }
+            if (!sourceEnabled) return@launch
+            if (isGroupResolved && !prefs.captureGroupsEnabled) return@launch
+
+            val (conversationKey, canonicalSenderName) = if (knownShortcutGroup != null) {
+                knownShortcutGroup.conversationKey to knownShortcutGroup.senderName
+            } else {
+                app.messageRepository.resolveCanonicalConversation(
+                    source = rawExtracted.source,
+                    senderName = rawExtracted.senderName,
+                    isGroupChat = isGroupResolved,
+                )
+            }
+
+            if (isGroupResolved && shortcutMapKey != null) {
+                groupShortcutBindings.putIfAbsent(
+                    shortcutMapKey,
+                    GroupShortcutBinding(
+                        conversationKey = conversationKey,
+                        senderName = canonicalSenderName,
+                    ),
+                )
+            }
+
+            val resolvedPayloads = if (canonicalSenderName != rawExtracted.senderName || isGroupResolved != rawExtracted.isGroupChat) {
+                val fallbackMember = rawExtracted.senderName
+                    .takeIf { it.isNotBlank() && it != canonicalSenderName }
+                rawExtracted.payloads.map { payload ->
+                    payload.copy(
+                        senderName = canonicalSenderName,
+                        subSender = payload.subSender ?: fallbackMember,
+                        isGroupChat = isGroupResolved || payload.isGroupChat,
+                    )
+                }
+            } else {
+                rawExtracted.payloads
+            }
+            val extracted = rawExtracted.copy(
+                senderName = canonicalSenderName,
+                isGroupChat = isGroupResolved,
+                payloads = resolvedPayloads,
             )
 
             // Store the original PendingIntent & avatar immediately so tapping goes directly to chat
             val directChatIntent = sbn.notification.contentIntent
                 ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) sbn.notification.bubbleMetadata?.intent else null
             app.pendingIntentStore.put(conversationKey, directChatIntent)
-            val avatarBitmap = NotificationContentExtractor.extractAvatarBitmap(
+            val avatarBitmap = NotificationContentExtractor.extractConversationAvatarBitmap(
                 context = applicationContext,
                 notification = sbn.notification,
+                isGroupChat = isGroupResolved,
             )
-            app.avatarStore.put(conversationKey, avatarBitmap)
+            if (avatarBitmap != null) {
+                app.avatarStore.put(conversationKey, avatarBitmap)
+            }
+            if (isGroupResolved) {
+                val memberAvatars = NotificationContentExtractor.extractMemberAvatarBitmaps(
+                    context = applicationContext,
+                    notification = sbn.notification,
+                    groupName = canonicalSenderName,
+                )
+                memberAvatars.forEach { (memberName, bmp) ->
+                    app.avatarStore.put(
+                        AvatarStore.buildMemberAvatarKey(conversationKey, memberName),
+                        bmp,
+                    )
+                }
+            }
+
+            val sigHash = extracted.payloads.joinToString("\u0001") {
+                "${it.subSender?.trim().orEmpty()}\u0002${it.messageText.trim()}"
+            }.hashCode()
+            val newSig = ActiveNotificationSignature(
+                conversationKey = conversationKey,
+                messageCount = extracted.payloads.size,
+                signatureHash = sigHash,
+            )
+            val prevSig = activeNotificationSignatures.put(sbn.key, newSig)
+            if (prevSig == newSig) {
+                if (prefs.replaceOriginalNotification &&
+                    !prefs.keepOriginalNotification &&
+                    app.previewNotificationManager.hasPostNotificationPermission()
+                ) {
+                    cancelOriginalAndOrphanSummary(sbn)
+                }
+                return@launch
+            }
 
             val wakeLock = runCatching {
                 val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -105,12 +205,6 @@ class MessageNotificationListenerService : NotificationListenerService() {
             try {
                 app.messageRepository.purgeExpiredMessages(prefs.historyRetentionHours)
 
-                val sourceEnabled = when (extracted.source) {
-                    AppSource.LINE -> prefs.captureLineEnabled
-                    AppSource.LINE_WORKS -> prefs.captureLineWorksEnabled
-                }
-                if (!sourceEnabled) return@launch
-
                 val inserted = app.messageRepository.recordIncomingBatch(
                     conversationKey = conversationKey,
                     payloads = extracted.payloads,
@@ -119,10 +213,7 @@ class MessageNotificationListenerService : NotificationListenerService() {
                 val chatEnhancedEnabled = app.messageRepository.isEnhancedNotificationEnabled(conversationKey)
                 if (!chatEnhancedEnabled) return@launch
 
-                val hasUnread = inserted.isNotEmpty() ||
-                    app.messageRepository.getRecentUnreadMessagesForNotification(conversationKey, limit = 1).isNotEmpty()
-
-                if (hasUnread) {
+                if (inserted.isNotEmpty()) {
                     var stackedPosted = false
                     if (prefs.showStackedNotificationEnabled || prefs.replaceOriginalNotification) {
                         val useQuiet = when {
@@ -244,7 +335,15 @@ class MessageNotificationListenerService : NotificationListenerService() {
             for (sbn in active) {
                 val extracted = NotificationContentExtractor.extract(sbn) ?: continue
                 val key = MessageRepository.buildConversationKey(extracted.source, extracted.senderName)
-                if (key == conversationKey) {
+                val normalizedMatch = if (extracted.isGroupChat) {
+                    val targetSuffix = conversationKey.substringAfter(':', "")
+                    conversationKey.startsWith("${extracted.source.name}:") &&
+                        MessageRepository.normalizeGroupNameForMatching(extracted.senderName)
+                            .equals(MessageRepository.normalizeGroupNameForMatching(targetSuffix), ignoreCase = true)
+                } else {
+                    false
+                }
+                if (key == conversationKey || normalizedMatch) {
                     val intent = sbn.notification.contentIntent
                         ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) sbn.notification.bubbleMetadata?.intent else null
                     if (intent != null) return intent

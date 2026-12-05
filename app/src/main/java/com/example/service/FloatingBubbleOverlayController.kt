@@ -47,10 +47,14 @@ class FloatingBubbleOverlayController(
         val view: BubbleOverlayView,
         val layoutParams: WindowManager.LayoutParams,
         var state: ActiveBubbleState,
-        var dragBaseX: Int = layoutParams.x,
-        var dragBaseY: Int = layoutParams.y,
-        var savedPreDockX: Int = layoutParams.x,
-        var savedPreDockY: Int = layoutParams.y,
+        var avatarX: Int = 0,
+        var avatarY: Int = 0,
+        var dragBaseAvatarX: Int = 0,
+        var dragBaseY: Int = 0,
+        var dragBaseWindowX: Int = layoutParams.x,
+        var dragBaseWindowY: Int = layoutParams.y,
+        var savedPreDockAvatarX: Int = 0,
+        var savedPreDockY: Int = 0,
         var fadeRunnable: Runnable? = null,
         var messageHideRunnable: Runnable? = null,
         var dockRunnable: Runnable? = null,
@@ -89,7 +93,8 @@ class FloatingBubbleOverlayController(
 
         val recent = messageRepository.getRecentMessagesForNotification(conversationKey, limit = 10)
         val latest = recent.lastOrNull() ?: return
-        val unreadCount = recent.count { !it.isRead }.coerceAtLeast(1)
+        val unreadCount = messageRepository.getUnreadCountForConversation(conversationKey).coerceAtLeast(1)
+        val isGroupChat = recent.any { it.isGroupChat || !it.subSender.isNullOrBlank() }
 
         val baseState = ActiveBubbleState(
             conversationKey = conversationKey,
@@ -101,6 +106,7 @@ class FloatingBubbleOverlayController(
             unreadCount = unreadCount,
             avatarBitmap = avatarStore.get(conversationKey),
             timestamp = latest.timestamp,
+            isGroupChat = isGroupChat,
         )
 
         withContext(Dispatchers.Main.immediate) {
@@ -288,6 +294,44 @@ class FloatingBubbleOverlayController(
         return hostCtx to wm
     }
 
+    private fun applyAvatarPositionAndMeasure(
+        managed: ManagedOverlayBubble,
+        targetAvatarX: Int,
+        targetAvatarY: Int,
+        prefs: BubblePreferences,
+        hostContext: Context,
+    ) {
+        val density = hostContext.resources.displayMetrics.density
+        val screenW = hostContext.resources.displayMetrics.widthPixels
+        val screenH = hostContext.resources.displayMetrics.heightPixels
+        val avatarSizePx = (prefs.bubbleSizeDp.coerceIn(44, 88) * density).toInt()
+        val maxAvatarX = (screenW - avatarSizePx).coerceAtLeast(0)
+        val minAvatarY = (24 * density).toInt().coerceAtMost((screenH - avatarSizePx).coerceAtLeast(0))
+        val maxAvatarY = (screenH - avatarSizePx).coerceAtLeast(minAvatarY)
+
+        val clampedAvatarX = targetAvatarX.coerceIn(0, maxAvatarX)
+        val clampedAvatarY = targetAvatarY.coerceIn(minAvatarY, maxAvatarY)
+        val messageOnLeft = (clampedAvatarX + avatarSizePx / 2) > (screenW / 2)
+
+        if (managed.state.showMessageOnLeft != messageOnLeft) {
+            managed.state = managed.state.copy(showMessageOnLeft = messageOnLeft)
+            managed.view.bind(managed.state, prefs)
+        }
+
+        managed.view.measure(
+            View.MeasureSpec.makeMeasureSpec(screenW, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(screenH, View.MeasureSpec.AT_MOST),
+        )
+        val viewW = managed.view.measuredWidth.coerceAtLeast(avatarSizePx)
+        val viewH = managed.view.measuredHeight.coerceAtLeast(avatarSizePx)
+        val avatarLeftInView = managed.view.computeAvatarLeftOffsetInViewPx(screenW, screenH)
+
+        managed.avatarX = clampedAvatarX
+        managed.avatarY = clampedAvatarY
+        managed.layoutParams.x = (clampedAvatarX - avatarLeftInView).coerceIn(0, (screenW - viewW).coerceAtLeast(0))
+        managed.layoutParams.y = (clampedAvatarY - managed.view.paddingTop).coerceIn(0, (screenH - viewH).coerceAtLeast(0))
+    }
+
     private fun showOrUpdateSystemOverlay(
         conversationKey: String,
         baseState: ActiveBubbleState,
@@ -304,13 +348,24 @@ class FloatingBubbleOverlayController(
         val existing = activeSystemOverlays[conversationKey]
         if (existing != null) {
             if (existing.view.isAttachedToWindow) {
-                existing.state = baseState.copy(isEdgeDocked = false, isMessageAutoHidden = false)
-                existing.layoutParams.x = existing.savedPreDockX
-                existing.layoutParams.y = existing.savedPreDockY
-                existing.dragBaseX = existing.layoutParams.x
-                existing.dragBaseY = existing.layoutParams.y
+                existing.state = baseState.copy(
+                    isEdgeDocked = false,
+                    isMessageAutoHidden = false,
+                    showMessageOnLeft = existing.state.showMessageOnLeft,
+                )
                 existing.view.visibility = View.VISIBLE
                 existing.view.bind(existing.state, prefs)
+                applyAvatarPositionAndMeasure(
+                    managed = existing,
+                    targetAvatarX = existing.savedPreDockAvatarX,
+                    targetAvatarY = existing.savedPreDockY,
+                    prefs = prefs,
+                    hostContext = hostContext,
+                )
+                existing.dragBaseAvatarX = existing.avatarX
+                existing.dragBaseY = existing.avatarY
+                existing.dragBaseWindowX = existing.layoutParams.x
+                existing.dragBaseWindowY = existing.layoutParams.y
                 try {
                     wm.updateViewLayout(existing.view, existing.layoutParams)
                 } catch (_: Exception) {
@@ -327,17 +382,18 @@ class FloatingBubbleOverlayController(
         val density = hostContext.resources.displayMetrics.density
         val screenW = hostContext.resources.displayMetrics.widthPixels
         val screenH = hostContext.resources.displayMetrics.heightPixels
-        val minSizePx = (prefs.bubbleSizeDp * density).toInt()
-        val maxStartX = (screenW - minSizePx).coerceAtLeast(0)
-        val minStartY = (24 * density).toInt().coerceAtMost((screenH - minSizePx).coerceAtLeast(0))
-        val maxStartY = (screenH - minSizePx).coerceAtLeast(minStartY)
+        val avatarSizePx = (prefs.bubbleSizeDp.coerceIn(44, 88) * density).toInt()
+        val maxStartX = (screenW - avatarSizePx).coerceAtLeast(0)
+        val minStartY = (24 * density).toInt().coerceAtMost((screenH - avatarSizePx).coerceAtLeast(0))
+        val maxStartY = (screenH - avatarSizePx).coerceAtLeast(minStartY)
 
         val slot = activeSystemOverlays.size
         val baseSavedX = prefs.lastPositionXDp?.let { (it * density).toInt() } ?: (24 * density).toInt()
         val baseSavedY = prefs.lastPositionYDp?.let { (it * density).toInt() } ?: (120 * density).toInt()
-        val startX = baseSavedX.coerceIn(0, maxStartX)
-        val startY = (baseSavedY + (slot % 4) * ((prefs.bubbleSizeDp + 24) * density).toInt())
+        val startAvatarX = baseSavedX.coerceIn(0, maxStartX)
+        val startAvatarY = (baseSavedY + (slot % 4) * ((prefs.bubbleSizeDp + 24) * density).toInt())
             .coerceIn(minStartY, maxStartY)
+        val initialMessageOnLeft = (startAvatarX + avatarSizePx / 2) > (screenW / 2)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -354,8 +410,8 @@ class FloatingBubbleOverlayController(
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = startX
-            y = startY
+            x = startAvatarX
+            y = startAvatarY
         }
 
         lateinit var managed: ManagedOverlayBubble
@@ -365,21 +421,24 @@ class FloatingBubbleOverlayController(
             onDragMoved = { dx, dy, isFinal ->
                 managed.springAnimator?.cancel()
                 managed.springAnimator = null
-                val curScreenW = hostContext.resources.displayMetrics.widthPixels
-                val curScreenH = hostContext.resources.displayMetrics.heightPixels
-                val maxX = (curScreenW - managed.view.width.coerceAtLeast((prefs.bubbleSizeDp * density).toInt())).coerceAtLeast(0)
-                val maxY = (curScreenH - managed.view.height.coerceAtLeast((prefs.bubbleSizeDp * density).toInt())).coerceAtLeast(0)
-                val nextX = (managed.dragBaseX + dx.toInt()).coerceIn(0, maxX)
-                val nextY = (managed.dragBaseY + dy.toInt()).coerceIn((24 * density).toInt().coerceAtMost(maxY), maxY)
-                managed.layoutParams.x = nextX
-                managed.layoutParams.y = nextY
+                val nextAvatarX = managed.dragBaseAvatarX + dx.toInt()
+                val nextAvatarY = managed.dragBaseY + dy.toInt()
+                applyAvatarPositionAndMeasure(
+                    managed = managed,
+                    targetAvatarX = nextAvatarX,
+                    targetAvatarY = nextAvatarY,
+                    prefs = activePrefs,
+                    hostContext = hostContext,
+                )
                 if (isFinal) {
-                    managed.dragBaseX = nextX
-                    managed.dragBaseY = nextY
-                    managed.savedPreDockX = nextX
-                    managed.savedPreDockY = nextY
-                    val savedXDp = nextX / density
-                    val savedYDp = nextY / density
+                    managed.dragBaseAvatarX = managed.avatarX
+                    managed.dragBaseY = managed.avatarY
+                    managed.dragBaseWindowX = managed.layoutParams.x
+                    managed.dragBaseWindowY = managed.layoutParams.y
+                    managed.savedPreDockAvatarX = managed.avatarX
+                    managed.savedPreDockY = managed.avatarY
+                    val savedXDp = managed.avatarX / density
+                    val savedYDp = managed.avatarY / density
                     activePrefs = activePrefs.copy(lastPositionXDp = savedXDp, lastPositionYDp = savedYDp)
                     scope.launch {
                         preferencesRepository.setBubbleLastPositionDp(savedXDp, savedYDp)
@@ -391,17 +450,19 @@ class FloatingBubbleOverlayController(
                 }
             },
             onSwipePreviewOffset = { dx, dy, springBack ->
-                val screenW = context.resources.displayMetrics.widthPixels
-                val screenH = context.resources.displayMetrics.heightPixels
-                val maxX = (screenW - managed.view.width.coerceAtLeast((prefs.bubbleSizeDp * density).toInt())).coerceAtLeast(0)
-                val maxY = (screenH - managed.view.height.coerceAtLeast((prefs.bubbleSizeDp * density).toInt())).coerceAtLeast(0)
+                val curScreenW = hostContext.resources.displayMetrics.widthPixels
+                val curScreenH = hostContext.resources.displayMetrics.heightPixels
+                val viewW = managed.view.width.coerceAtLeast(avatarSizePx)
+                val viewH = managed.view.height.coerceAtLeast(avatarSizePx)
+                val maxX = (curScreenW - viewW).coerceAtLeast(0)
+                val maxY = (curScreenH - viewH).coerceAtLeast(0)
                 val minY = (24 * density).toInt().coerceAtMost(maxY)
 
                 if (!springBack) {
                     managed.springAnimator?.cancel()
                     managed.springAnimator = null
-                    managed.layoutParams.x = (managed.dragBaseX + dx.toInt()).coerceIn(0, maxX)
-                    managed.layoutParams.y = (managed.dragBaseY + dy.toInt()).coerceIn(minY, maxY)
+                    managed.layoutParams.x = (managed.dragBaseWindowX + dx.toInt()).coerceIn(0, maxX)
+                    managed.layoutParams.y = (managed.dragBaseWindowY + dy.toInt()).coerceIn(minY, maxY)
                     try {
                         wm.updateViewLayout(managed.view, managed.layoutParams)
                     } catch (_: Exception) {
@@ -409,8 +470,8 @@ class FloatingBubbleOverlayController(
                 } else {
                     val fromX = managed.layoutParams.x
                     val fromY = managed.layoutParams.y
-                    val toX = managed.dragBaseX.coerceIn(0, maxX)
-                    val toY = managed.dragBaseY.coerceIn(minY, maxY)
+                    val toX = managed.dragBaseWindowX.coerceIn(0, maxX)
+                    val toY = managed.dragBaseWindowY.coerceIn(minY, maxY)
                     if (fromX == toX && fromY == toY) return@BubbleOverlayView
 
                     managed.springAnimator?.cancel()
@@ -443,6 +504,19 @@ class FloatingBubbleOverlayController(
                             isMessageAutoHidden = false,
                         )
                         managed.view.bind(managed.state, activePrefs)
+                        applyAvatarPositionAndMeasure(
+                            managed = managed,
+                            targetAvatarX = managed.avatarX,
+                            targetAvatarY = managed.avatarY,
+                            prefs = activePrefs,
+                            hostContext = hostContext,
+                        )
+                        managed.dragBaseWindowX = managed.layoutParams.x
+                        managed.dragBaseWindowY = managed.layoutParams.y
+                        try {
+                            wm.updateViewLayout(managed.view, managed.layoutParams)
+                        } catch (_: Exception) {
+                        }
                         scheduleTimers(managed, activePrefs)
                     },
                     onDismiss = { dismissSystemOverlay(conversationKey) },
@@ -460,6 +534,19 @@ class FloatingBubbleOverlayController(
                             isMessageAutoHidden = false,
                         )
                         managed.view.bind(managed.state, activePrefs)
+                        applyAvatarPositionAndMeasure(
+                            managed = managed,
+                            targetAvatarX = managed.avatarX,
+                            targetAvatarY = managed.avatarY,
+                            prefs = activePrefs,
+                            hostContext = hostContext,
+                        )
+                        managed.dragBaseWindowX = managed.layoutParams.x
+                        managed.dragBaseWindowY = managed.layoutParams.y
+                        try {
+                            wm.updateViewLayout(managed.view, managed.layoutParams)
+                        } catch (_: Exception) {
+                        }
                         scheduleTimers(managed, activePrefs)
                     },
                     onDismiss = { dismissSystemOverlay(conversationKey) },
@@ -472,8 +559,10 @@ class FloatingBubbleOverlayController(
                 managed.springAnimator?.cancel()
                 managed.springAnimator = null
                 cancelTimers(managed)
-                managed.dragBaseX = managed.layoutParams.x
-                managed.dragBaseY = managed.layoutParams.y
+                managed.dragBaseAvatarX = managed.avatarX
+                managed.dragBaseY = managed.avatarY
+                managed.dragBaseWindowX = managed.layoutParams.x
+                managed.dragBaseWindowY = managed.layoutParams.y
                 managed.view.animate().alpha(activePrefs.bubbleOpacityPercent / 100f).setDuration(120L).start()
             },
             onInteractionCancel = {
@@ -481,21 +570,34 @@ class FloatingBubbleOverlayController(
             },
         )
 
+        val initialState = baseState.copy(showMessageOnLeft = initialMessageOnLeft)
         managed = ManagedOverlayBubble(
             key = conversationKey,
             view = view,
             layoutParams = params,
-            state = baseState,
-            dragBaseX = startX,
-            dragBaseY = startY,
-            savedPreDockX = startX,
-            savedPreDockY = startY,
+            state = initialState,
+            avatarX = startAvatarX,
+            avatarY = startAvatarY,
+            dragBaseAvatarX = startAvatarX,
+            dragBaseY = startAvatarY,
+            savedPreDockAvatarX = startAvatarX,
+            savedPreDockY = startAvatarY,
         )
+
+        view.bind(initialState, prefs)
+        applyAvatarPositionAndMeasure(
+            managed = managed,
+            targetAvatarX = startAvatarX,
+            targetAvatarY = startAvatarY,
+            prefs = prefs,
+            hostContext = hostContext,
+        )
+        managed.dragBaseWindowX = params.x
+        managed.dragBaseWindowY = params.y
 
         try {
             wm.addView(view, params)
             activeSystemOverlays[conversationKey] = managed
-            view.bind(baseState, prefs)
             animateInAndScheduleTimers(managed, prefs)
         } catch (_: Exception) {
             updateInAppBubbleList(conversationKey, baseState, prefs)
@@ -534,8 +636,22 @@ class FloatingBubbleOverlayController(
         val showMsg = (managed.state.showMessageOverride ?: prefs.showMessageContent) && !managed.state.isMessageAutoHidden
         if (prefs.messageAutoHideSeconds > 0 && showMsg && !managed.state.isEdgeDocked) {
             val r = Runnable {
+                val hostCtx = overlayContext ?: context
                 managed.state = managed.state.copy(isMessageAutoHidden = true)
                 managed.view.bind(managed.state, activePrefs)
+                applyAvatarPositionAndMeasure(
+                    managed = managed,
+                    targetAvatarX = managed.avatarX,
+                    targetAvatarY = managed.avatarY,
+                    prefs = activePrefs,
+                    hostContext = hostCtx,
+                )
+                managed.dragBaseWindowX = managed.layoutParams.x
+                managed.dragBaseWindowY = managed.layoutParams.y
+                try {
+                    windowManager?.updateViewLayout(managed.view, managed.layoutParams)
+                } catch (_: Exception) {
+                }
             }
             managed.messageHideRunnable = r
             mainHandler.postDelayed(r, prefs.messageAutoHideSeconds * 1000L)
@@ -569,19 +685,27 @@ class FloatingBubbleOverlayController(
 
     private fun dockSystemBubbleToNearestEdge(managed: ManagedOverlayBubble) {
         val wm = windowManager ?: return
-        val screenW = context.resources.displayMetrics.widthPixels
-        val density = context.resources.displayMetrics.density
-        val dockedWidthDp = (activePrefs.dockedSizeDp.coerceIn(32, 80) * 0.56f).coerceIn(22f, 44f)
-        val tabWidthPx = (dockedWidthDp * density).toInt()
+        val hostCtx = overlayContext ?: context
+        val screenW = hostCtx.resources.displayMetrics.widthPixels
+        val screenH = hostCtx.resources.displayMetrics.heightPixels
+        val density = hostCtx.resources.displayMetrics.density
+        val avatarSizePx = (activePrefs.bubbleSizeDp.coerceIn(44, 88) * density).toInt()
 
-        managed.savedPreDockX = managed.layoutParams.x
-        managed.savedPreDockY = managed.layoutParams.y
+        managed.savedPreDockAvatarX = managed.avatarX
+        managed.savedPreDockY = managed.avatarY
 
-        val dockRight = managed.layoutParams.x + (managed.view.width / 2) > (screenW / 2)
+        val dockRight = (managed.avatarX + avatarSizePx / 2) > (screenW / 2)
         managed.state = managed.state.copy(isEdgeDocked = true, dockedRightEdge = dockRight)
         managed.view.bind(managed.state, activePrefs)
+        managed.view.measure(
+            View.MeasureSpec.makeMeasureSpec(screenW, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(screenH, View.MeasureSpec.AT_MOST),
+        )
+        val dockW = managed.view.measuredWidth
+        val dockH = managed.view.measuredHeight
 
-        managed.layoutParams.x = if (dockRight) (screenW - tabWidthPx).coerceAtLeast(0) else 0
+        managed.layoutParams.x = if (dockRight) (screenW - dockW).coerceAtLeast(0) else 0
+        managed.layoutParams.y = managed.savedPreDockY.coerceIn(0, (screenH - dockH).coerceAtLeast(0))
         managed.view.alpha = (activePrefs.dockedOpacityPercent / 100f).coerceIn(0.15f, 1f)
         try {
             wm.updateViewLayout(managed.view, managed.layoutParams)
@@ -591,12 +715,20 @@ class FloatingBubbleOverlayController(
 
     private fun undockSystemBubble(managed: ManagedOverlayBubble) {
         val wm = windowManager ?: return
+        val hostCtx = overlayContext ?: context
         managed.state = managed.state.copy(isEdgeDocked = false)
-        managed.layoutParams.x = managed.savedPreDockX
-        managed.layoutParams.y = managed.savedPreDockY
-        managed.dragBaseX = managed.savedPreDockX
-        managed.dragBaseY = managed.savedPreDockY
         managed.view.bind(managed.state, activePrefs)
+        applyAvatarPositionAndMeasure(
+            managed = managed,
+            targetAvatarX = managed.savedPreDockAvatarX,
+            targetAvatarY = managed.savedPreDockY,
+            prefs = activePrefs,
+            hostContext = hostCtx,
+        )
+        managed.dragBaseAvatarX = managed.avatarX
+        managed.dragBaseY = managed.avatarY
+        managed.dragBaseWindowX = managed.layoutParams.x
+        managed.dragBaseWindowY = managed.layoutParams.y
         try {
             wm.updateViewLayout(managed.view, managed.layoutParams)
         } catch (_: Exception) {

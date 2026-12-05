@@ -18,6 +18,7 @@ data class ExtractedNotificationResult(
     val senderName: String,
     val isGroupChat: Boolean,
     val payloads: List<IncomingMessagePayload>,
+    val shortcutId: String? = null,
 )
 
 object NotificationContentExtractor {
@@ -33,6 +34,15 @@ object NotificationContentExtractor {
         "視訊通話",
         "正在同步",
         "Syncing",
+    )
+
+    private val notificationCountSuffixRegex = Regex(
+        """\s*(?:[\(\（]\s*\d+\s*(?:則(?:新)?訊息|則未讀|條(?:新)?訊息|new\s+messages?|messages?|unread)\s*[\)\）]|\[\s*\d+\s*\])\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val genericSubTextCountRegex = Regex(
+        """^\d+\s*(?:則(?:新)?訊息|則未讀|條(?:新)?訊息|new\s+messages?|messages?|unread)$""",
+        RegexOption.IGNORE_CASE,
     )
 
     fun extract(sbn: StatusBarNotification): ExtractedNotificationResult? {
@@ -58,58 +68,90 @@ object NotificationContentExtractor {
     ): ExtractedNotificationResult? {
         val extras = notification.extras ?: return null
 
-        val conversationTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
-        val normalTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
-        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim()
-        val rawTitle = (conversationTitle?.takeIf { it.isNotEmpty() } ?: normalTitle).orEmpty()
-        if (rawTitle.isEmpty()) return null
-
-        val titleDerivedSubSender = if (!conversationTitle.isNullOrEmpty() && !normalTitle.isNullOrEmpty() && conversationTitle != normalTitle) {
-            normalTitle
+        val shortcutId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            notification.shortcutId?.trim()?.takeIf { it.isNotEmpty() }
         } else {
             null
         }
+        val conversationTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
+            ?.toString()?.trim()?.let(::stripNotificationCountSuffix)?.takeIf { it.isNotEmpty() }
+        val normalTitle = extras.getCharSequence(Notification.EXTRA_TITLE)
+            ?.toString()?.trim()?.let(::stripNotificationCountSuffix)?.takeIf { it.isNotEmpty() }
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)
+            ?.toString()?.trim()?.let(::stripNotificationCountSuffix)?.takeIf { it.isNotEmpty() }
+        val isExplicitGroupExtra = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
+        val nonGenericSubText = subText?.takeIf { isNonGenericGroupLabel(it, source) }
 
         // 1. Try MessagingStyle first (preserves each message & group sub-sender)
         val messagingStyle = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
         if (messagingStyle != null && messagingStyle.messages.isNotEmpty()) {
-            val resolvedTitle = messagingStyle.conversationTitle?.toString()?.trim()
-                ?.takeIf { it.isNotEmpty() } ?: rawTitle
+            val styleConvTitle = messagingStyle.conversationTitle
+                ?.toString()?.trim()?.let(::stripNotificationCountSuffix)?.takeIf { it.isNotEmpty() }
+            val explicitStyleTitle = styleConvTitle ?: conversationTitle
+            val styleGroupHint = messagingStyle.isGroupConversation || isExplicitGroupExtra
 
-            val isGroup = messagingStyle.isGroupConversation ||
-                titleDerivedSubSender != null ||
-                messagingStyle.messages.any {
-                    val personName = it.person?.name?.toString()?.trim()
-                    !personName.isNullOrEmpty() && personName != resolvedTitle
+            val (resolvedTitle, titleDerivedSubSender, headerIsGroup) = resolveGroupHeader(
+                source = source,
+                conversationTitle = explicitStyleTitle,
+                normalTitle = normalTitle,
+                nonGenericSubText = nonGenericSubText,
+                isGroupHint = styleGroupHint,
+            )
+
+            if (resolvedTitle.isNotEmpty()) {
+                val isGroup = headerIsGroup ||
+                    styleGroupHint ||
+                    titleDerivedSubSender != null ||
+                    messagingStyle.messages.any {
+                        val personName = it.person?.name?.toString()?.trim()
+                        !personName.isNullOrEmpty() && personName != resolvedTitle
+                    }
+
+                val payloads = messagingStyle.messages.mapNotNull { msg ->
+                    val rawMsgText = msg.text?.toString()?.trim().orEmpty()
+                    if (rawMsgText.isEmpty() || isIgnoredText(rawMsgText)) return@mapNotNull null
+                    val rawPersonName = msg.person?.name?.toString()?.trim()
+                        ?.takeIf { it.isNotEmpty() && it != resolvedTitle }
+                    var sub = rawPersonName ?: titleDerivedSubSender
+                    var cleanText = rawMsgText
+                    if (sub == null && isGroup) {
+                        val (parsedSub, parsedBody) = splitSubSenderIfPresent(rawMsgText, resolvedTitle)
+                        if (parsedSub != null) {
+                            sub = parsedSub
+                            cleanText = parsedBody
+                        }
+                    }
+                    IncomingMessagePayload(
+                        source = source,
+                        senderName = resolvedTitle,
+                        subSender = sub,
+                        messageText = cleanText,
+                        packageName = packageName,
+                        timestamp = if (msg.timestamp > 0L) msg.timestamp else postTime,
+                        isGroupChat = isGroup || sub != null,
+                        fromMultiLineStyle = true,
+                    )
                 }
-
-            val payloads = messagingStyle.messages.mapNotNull { msg ->
-                val text = msg.text?.toString()?.trim().orEmpty()
-                if (text.isEmpty() || isIgnoredText(text)) return@mapNotNull null
-                val rawPersonName = msg.person?.name?.toString()?.trim()
-                val sub = rawPersonName
-                    ?.takeIf { it.isNotEmpty() && it != resolvedTitle }
-                    ?: titleDerivedSubSender
-                IncomingMessagePayload(
-                    source = source,
-                    senderName = resolvedTitle,
-                    subSender = sub,
-                    messageText = text,
-                    packageName = packageName,
-                    timestamp = if (msg.timestamp > 0L) msg.timestamp else postTime,
-                    isGroupChat = isGroup || sub != null,
-                    fromMultiLineStyle = true,
-                )
-            }
-            if (payloads.isNotEmpty()) {
-                return ExtractedNotificationResult(
-                    source = source,
-                    senderName = resolvedTitle,
-                    isGroupChat = isGroup || payloads.any { it.isGroupChat },
-                    payloads = payloads,
-                )
+                if (payloads.isNotEmpty()) {
+                    return ExtractedNotificationResult(
+                        source = source,
+                        senderName = resolvedTitle,
+                        isGroupChat = isGroup || payloads.any { it.isGroupChat },
+                        payloads = payloads,
+                        shortcutId = shortcutId,
+                    )
+                }
             }
         }
+
+        val (resolvedSenderName, titleDerivedSubSender, headerIsGroup) = resolveGroupHeader(
+            source = source,
+            conversationTitle = conversationTitle,
+            normalTitle = normalTitle,
+            nonGenericSubText = nonGenericSubText,
+            isGroupHint = isExplicitGroupExtra,
+        )
+        if (resolvedSenderName.isEmpty()) return null
 
         // 2. Try InboxStyle / EXTRA_TEXT_LINES
         val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
@@ -118,26 +160,27 @@ object NotificationContentExtractor {
             val payloads = textLines.mapIndexedNotNull { idx, line ->
                 val clean = line?.toString()?.trim().orEmpty()
                 if (clean.isEmpty() || isIgnoredText(clean)) return@mapIndexedNotNull null
-                val (parsedSub, body) = splitSubSenderIfPresent(clean, rawTitle)
+                val (parsedSub, body) = splitSubSenderIfPresent(clean, resolvedSenderName)
                 val sub = parsedSub ?: titleDerivedSubSender
                 IncomingMessagePayload(
                     source = source,
-                    senderName = rawTitle,
+                    senderName = resolvedSenderName,
                     subSender = sub,
                     messageText = body,
                     packageName = packageName,
                     timestamp = baseTime + idx,
-                    isGroupChat = sub != null,
+                    isGroupChat = headerIsGroup || sub != null,
                     fromMultiLineStyle = true,
                 )
             }
             if (payloads.isNotEmpty()) {
-                val isGroup = titleDerivedSubSender != null || payloads.any { it.isGroupChat }
+                val isGroup = headerIsGroup || titleDerivedSubSender != null || payloads.any { it.isGroupChat }
                 return ExtractedNotificationResult(
                     source = source,
-                    senderName = rawTitle,
+                    senderName = resolvedSenderName,
                     isGroupChat = isGroup,
                     payloads = payloads,
+                    shortcutId = shortcutId,
                 )
             }
         }
@@ -148,22 +191,18 @@ object NotificationContentExtractor {
         val bodyText = bigText?.takeIf { it.isNotEmpty() } ?: normalText.orEmpty()
         if (bodyText.isEmpty() || isIgnoredText(bodyText)) return null
 
-        val (parsedSub, cleanBody) = splitSubSenderIfPresent(bodyText, rawTitle)
+        val (parsedSub, cleanBody) = splitSubSenderIfPresent(bodyText, resolvedSenderName)
         val sub = parsedSub ?: titleDerivedSubSender
-        val groupHintFromSubText = !subText.isNullOrEmpty() &&
-            subText != source.displayName &&
-            !subText.contains("則") &&
-            !subText.contains("message", ignoreCase = true)
-        val isGroup = sub != null || groupHintFromSubText
+        val isGroup = headerIsGroup || sub != null
 
         return ExtractedNotificationResult(
             source = source,
-            senderName = rawTitle,
+            senderName = resolvedSenderName,
             isGroupChat = isGroup,
             payloads = listOf(
                 IncomingMessagePayload(
                     source = source,
-                    senderName = rawTitle,
+                    senderName = resolvedSenderName,
                     subSender = sub,
                     messageText = cleanBody,
                     packageName = packageName,
@@ -172,7 +211,136 @@ object NotificationContentExtractor {
                     fromMultiLineStyle = false,
                 ),
             ),
+            shortcutId = shortcutId,
         )
+    }
+
+    private data class ResolvedHeader(
+        val senderName: String,
+        val titleDerivedSubSender: String?,
+        val isGroupChat: Boolean,
+    )
+
+    private fun resolveGroupHeader(
+        source: AppSource,
+        conversationTitle: String?,
+        normalTitle: String?,
+        nonGenericSubText: String?,
+        isGroupHint: Boolean,
+    ): ResolvedHeader {
+        if (!conversationTitle.isNullOrEmpty()) {
+            val subFromTitle = normalTitle?.takeIf { it.isNotEmpty() && it != conversationTitle }
+            val subFromExtra = nonGenericSubText?.takeIf { it != conversationTitle && (isGroupHint || subFromTitle != null) }
+            if (subFromExtra != null && isGroupHint) {
+                return ResolvedHeader(
+                    senderName = subFromExtra,
+                    titleDerivedSubSender = normalTitle?.takeIf { it != subFromExtra } ?: conversationTitle.takeIf { it != subFromExtra },
+                    isGroupChat = true,
+                )
+            }
+            return ResolvedHeader(
+                senderName = conversationTitle,
+                titleDerivedSubSender = subFromTitle,
+                isGroupChat = isGroupHint || subFromTitle != null,
+            )
+        }
+
+        if (!nonGenericSubText.isNullOrEmpty()) {
+            val member = normalTitle?.takeIf { it.isNotEmpty() && it != nonGenericSubText }
+            return ResolvedHeader(
+                senderName = nonGenericSubText,
+                titleDerivedSubSender = member,
+                isGroupChat = true,
+            )
+        }
+
+        if (!normalTitle.isNullOrEmpty()) {
+            val split = splitGroupAndMemberFromTitle(normalTitle, isGroupHint)
+            if (split != null) {
+                return ResolvedHeader(
+                    senderName = split.first,
+                    titleDerivedSubSender = split.second,
+                    isGroupChat = true,
+                )
+            }
+            return ResolvedHeader(
+                senderName = normalTitle,
+                titleDerivedSubSender = null,
+                isGroupChat = isGroupHint,
+            )
+        }
+
+        return ResolvedHeader(senderName = "", titleDerivedSubSender = null, isGroupChat = false)
+    }
+
+    private fun stripNotificationCountSuffix(raw: String): String {
+        return raw.replace(notificationCountSuffixRegex, "").trim()
+    }
+
+    private fun isNonGenericGroupLabel(text: String, source: AppSource): Boolean {
+        if (text.isBlank()) return false
+        if (text.equals(source.displayName, ignoreCase = true)) return false
+        if (text.equals("LINE", ignoreCase = true) || text.equals("LINE WORKS", ignoreCase = true)) return false
+        if (genericSubTextCountRegex.matches(text)) return false
+        if (text.contains("則") || text.contains("message", ignoreCase = true) || text.contains("unread", ignoreCase = true)) {
+            return false
+        }
+        return true
+    }
+
+    private fun splitGroupAndMemberFromTitle(
+        title: String,
+        isGroupHint: Boolean,
+    ): Pair<String, String>? {
+        // 1. "Alice @ 群組名稱" or "Alice＠群組名稱"
+        val atFullIdx = title.indexOf('＠')
+        if (atFullIdx in 1 until title.length - 1) {
+            val member = title.substring(0, atFullIdx).trim()
+            val group = title.substring(atFullIdx + 1).trim()
+            if (member.isNotEmpty() && group.isNotEmpty()) return group to member
+        }
+        val atSpacedIdx = title.indexOf(" @ ")
+        if (atSpacedIdx in 1 until title.length - 3) {
+            val member = title.substring(0, atSpacedIdx).trim()
+            val group = title.substring(atSpacedIdx + 3).trim()
+            if (member.isNotEmpty() && group.isNotEmpty()) return group to member
+        }
+
+        // 2. "群組名稱：Alice" or "群組名稱: Alice"
+        val fullColonIdx = title.indexOf('：')
+        val asciiColonIdx = title.indexOf(": ")
+        val colonIdx = when {
+            fullColonIdx in 1..28 -> fullColonIdx
+            asciiColonIdx in 1..28 -> asciiColonIdx
+            else -> -1
+        }
+        if (colonIdx > 0) {
+            val group = title.substring(0, colonIdx).trim()
+            val sepLen = if (title[colonIdx] == ':') 2 else 1
+            val member = title.substring(colonIdx + sepLen).trim()
+            if (group.isNotEmpty() &&
+                member.isNotEmpty() &&
+                !group.contains("http", ignoreCase = true) &&
+                group.any { !it.isDigit() }
+            ) {
+                return group to member
+            }
+        }
+
+        // 3. "Alice (群組名稱)" / "Alice（群組名稱）" when explicitly flagged as group (ignore numeric member count like "熱軋廠A班 (15)")
+        if (isGroupHint && (title.endsWith(')') || title.endsWith('）'))) {
+            val closeChar = title.last()
+            val openChar = if (closeChar == ')') '(' else '（'
+            val openIdx = title.lastIndexOf(openChar)
+            if (openIdx > 0) {
+                val member = title.substring(0, openIdx).trim()
+                val inside = title.substring(openIdx + 1, title.length - 1).trim()
+                if (member.isNotEmpty() && inside.isNotEmpty() && inside.any { !it.isDigit() }) {
+                    return inside to member
+                }
+            }
+        }
+        return null
     }
 
     private fun splitSubSenderIfPresent(text: String, title: String): Pair<String?, String> {
@@ -208,9 +376,51 @@ object NotificationContentExtractor {
             if (bmp != null) return bmp
         }
 
+        return extractLargeIconBitmap(context, notification)
+    }
+
+    fun extractConversationAvatarBitmap(
+        context: Context,
+        notification: Notification,
+        isGroupChat: Boolean,
+    ): Bitmap? {
+        // For group chats, keep the group/conversation large icon only (do not overwrite group icon with a member's Person icon)
+        return if (isGroupChat) {
+            extractLargeIconBitmap(context, notification)
+        } else {
+            extractAvatarBitmap(context, notification)
+        }
+    }
+
+    fun extractMemberAvatarBitmaps(
+        context: Context,
+        notification: Notification,
+        groupName: String,
+    ): Map<String, Bitmap> {
+        val messagingStyle = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+            ?: return emptyMap()
+        if (messagingStyle.messages.isEmpty()) return emptyMap()
+
+        val result = LinkedHashMap<String, Bitmap>()
+        val cleanGroup = groupName.trim()
+        for (msg in messagingStyle.messages) {
+            val memberName = msg.person?.name?.toString()?.trim().orEmpty()
+            if (memberName.isEmpty() || memberName == cleanGroup) continue
+            val personIcon = msg.person?.icon ?: continue
+            val drawable = runCatching { personIcon.loadDrawable(context) }.getOrNull() ?: continue
+            val bmp = drawableToScaledBitmap(drawable) ?: continue
+            result[memberName] = bmp
+        }
+        return result
+    }
+
+    private fun extractLargeIconBitmap(
+        context: Context,
+        notification: Notification,
+    ): Bitmap? {
         val largeIcon = notification.getLargeIcon()
         if (largeIcon != null) {
-            val drawable = largeIcon.loadDrawable(context)
+            val drawable = runCatching { largeIcon.loadDrawable(context) }.getOrNull()
             val bmp = drawableToScaledBitmap(drawable)
             if (bmp != null) return bmp
         }

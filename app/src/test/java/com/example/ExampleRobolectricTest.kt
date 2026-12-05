@@ -24,6 +24,8 @@ import com.example.data.SwipeDirection
 import com.example.service.FloatingBubbleOverlayController
 import com.example.service.NotificationContentExtractor
 import com.example.service.PreviewNotificationManager
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -661,4 +663,502 @@ class ExampleRobolectricTest {
         prefsRepo.setMasterEnabled(true)
         assertEquals(true, prefsRepo.preferencesFlow.first().masterEnabled)
     }
+
+    @Test
+    fun avatarStorePersistsToDiskAndEmitsVersionUpdates() {
+        val dir = java.io.File(context.cacheDir, "test_avatars_${System.nanoTime()}")
+        try {
+            val store1 = AvatarStore(dir)
+            val key = MessageRepository.buildConversationKey(AppSource.LINE, "大頭貼測試")
+            val initialVersion = store1.versionFlow.value
+            val bmp = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+
+            store1.put(key, bmp)
+            assertEquals(initialVersion + 1L, store1.versionFlow.value)
+            assertNotNull(store1.snapshotForKeys(listOf(key))[key])
+
+            // New store instance reading from same disk cache directory recovers the avatar
+            val store2 = AvatarStore(dir)
+            assertNotNull(store2.get(key))
+
+            store2.remove(key)
+            assertEquals(null, store2.get(key))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun lineFilterExcludesGroupConversationsWhileGroupsFilterIncludesThem() = runTest {
+        val personalKey = MessageRepository.buildConversationKey(AppSource.LINE, "王小明")
+        val groupKey = MessageRepository.buildConversationKey(AppSource.LINE, "公司旅遊群組")
+
+        repository.recordIncomingBatch(
+            personalKey,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "王小明",
+                    messageText = "晚上見",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = 1_000L,
+                    isGroupChat = false,
+                ),
+            ),
+        )
+        repository.recordIncomingBatch(
+            groupKey,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "公司旅遊群組",
+                    subSender = "小華",
+                    messageText = "訂好民宿了",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = 2_000L,
+                    isGroupChat = true,
+                ),
+            ),
+        )
+
+        val summaries = repository.conversationSummaries.first()
+
+        val lineOnly = com.example.ui.MainViewModel.filterConversationsByTab(
+            summaries,
+            com.example.ui.SourceFilter.LINE,
+        )
+        assertEquals(listOf("王小明"), lineOnly.map { it.senderName })
+
+        val groupsOnly = com.example.ui.MainViewModel.filterConversationsByTab(
+            summaries,
+            com.example.ui.SourceFilter.GROUPS,
+        )
+        assertEquals(listOf("公司旅遊群組"), groupsOnly.map { it.senderName })
+
+        val all = com.example.ui.MainViewModel.filterConversationsByTab(
+            summaries,
+            com.example.ui.SourceFilter.ALL,
+        )
+        assertEquals(2, all.size)
+    }
+
+    @Test
+    fun captureGroupsTogglePersistsAndDefaultsTrue() = runTest {
+        assertEquals(true, com.example.data.UserPreferences().captureGroupsEnabled)
+
+        val prefsRepo = PreferencesRepository(context)
+        prefsRepo.setCaptureGroupsEnabled(false)
+        assertEquals(false, prefsRepo.preferencesFlow.first().captureGroupsEnabled)
+
+        prefsRepo.setCaptureGroupsEnabled(true)
+        assertEquals(true, prefsRepo.preferencesFlow.first().captureGroupsEnabled)
+    }
+
+    @Test
+    fun singleMessageConcurrentAndDelayedRepostsDeduplicateToOneRecord() = runTest {
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "小陳")
+        val payload1 = listOf(
+            IncomingMessagePayload(
+                source = AppSource.LINE,
+                senderName = "小陳",
+                messageText = "晚上一起吃飯嗎？",
+                packageName = AppSource.LINE.primaryPackageName,
+                timestamp = 50_000L,
+                fromMultiLineStyle = false,
+            ),
+        )
+        val payload2 = listOf(
+            IncomingMessagePayload(
+                source = AppSource.LINE,
+                senderName = "小陳",
+                messageText = "晚上一起吃飯嗎？",
+                packageName = AppSource.LINE.primaryPackageName,
+                timestamp = 52_500L,
+                fromMultiLineStyle = false,
+            ),
+        )
+
+        // Simulate concurrent onNotificationPosted dispatches
+        val deferred = listOf(
+            async { repository.recordIncomingBatch(key, payload1) },
+            async { repository.recordIncomingBatch(key, payload1) },
+        )
+        val results = deferred.awaitAll()
+        assertEquals(1, results.sumOf { it.size })
+
+        // Simulate a 2.5s delayed metadata/avatar update re-posting the same single message
+        val repost = repository.recordIncomingBatch(key, payload2)
+        assertEquals(0, repost.size)
+
+        val stored = repository.observeConversationMessages(key).first()
+        assertEquals(1, stored.size)
+        assertEquals("晚上一起吃飯嗎？", stored.first().messageText)
+    }
+
+    @Test
+    fun bubbleOverlayViewSwitchesMessageSideAndShowsClippedAvatarWhenDocked() {
+        val view = com.example.service.BubbleOverlayView(
+            context = context,
+            onDragMoved = { _, _, _ -> },
+            onSwipePreviewOffset = { _, _, _ -> },
+            onSwipeAction = { _, _ -> },
+            onTapBubble = {},
+            onTapEdgeHandle = {},
+            onInteractionStart = {},
+            onInteractionCancel = {},
+        )
+        val prefs = com.example.data.BubblePreferences(
+            bubbleSizeDp = 60,
+            dockedSizeDp = 48,
+            showMessageContent = true,
+        )
+        val baseState = com.example.service.ActiveBubbleState(
+            conversationKey = "LINE:小安",
+            source = AppSource.LINE,
+            senderName = "小安",
+            packageName = AppSource.LINE.primaryPackageName,
+            latestMessage = "訊息內容測試",
+            subSender = null,
+            unreadCount = 2,
+            avatarBitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888),
+            timestamp = 1_000L,
+            showMessageOnLeft = false,
+        )
+
+        view.bind(baseState, prefs)
+        val leftOffset = view.computeAvatarLeftOffsetInViewPx(1080, 1920)
+        assertEquals(view.paddingLeft, leftOffset)
+
+        view.bind(baseState.copy(showMessageOnLeft = true), prefs)
+        val rightSideAvatarOffset = view.computeAvatarLeftOffsetInViewPx(1080, 1920)
+        assertEquals(
+            view.measuredWidth - view.paddingRight - view.avatarBoxSizePx(),
+            rightSideAvatarOffset,
+        )
+
+        view.bind(baseState.copy(isEdgeDocked = true, dockedRightEdge = true), prefs)
+        assertEquals(0, view.paddingLeft)
+        assertEquals(0, view.paddingRight)
+        assertEquals(0, view.computeAvatarLeftOffsetInViewPx(1080, 1920))
+    }
+
+    @Test
+    fun bubbleOverlayViewRequiresOneSecondLongPressBeforeRepositioning() {
+        var dragEvents = 0
+        var finalDragEvents = 0
+        val view = com.example.service.BubbleOverlayView(
+            context = context,
+            onDragMoved = { _, _, isFinal ->
+                dragEvents++
+                if (isFinal) finalDragEvents++
+            },
+            onSwipePreviewOffset = { _, _, _ -> },
+            onSwipeAction = { _, _ -> },
+            onTapBubble = {},
+            onTapEdgeHandle = {},
+            onInteractionStart = {},
+            onInteractionCancel = {},
+        )
+        view.bind(
+            com.example.service.ActiveBubbleState(
+                conversationKey = "LINE:小安",
+                source = AppSource.LINE,
+                senderName = "小安",
+                packageName = AppSource.LINE.primaryPackageName,
+                latestMessage = "長按拖移測試",
+                subSender = null,
+                unreadCount = 1,
+                avatarBitmap = null,
+                timestamp = 1_000L,
+            ),
+            com.example.data.BubblePreferences(),
+        )
+
+        // Attach via ShadowLooper-friendly touch dispatch: immediate move (300ms) must NOT unlock drag
+        val t0 = android.os.SystemClock.uptimeMillis()
+        view.onTouchEvent(android.view.MotionEvent.obtain(t0, t0, android.view.MotionEvent.ACTION_DOWN, 100f, 100f, 0))
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(300, java.util.concurrent.TimeUnit.MILLISECONDS)
+        view.onTouchEvent(android.view.MotionEvent.obtain(t0, t0 + 300, android.view.MotionEvent.ACTION_MOVE, 240f, 100f, 0))
+        view.onTouchEvent(android.view.MotionEvent.obtain(t0, t0 + 350, android.view.MotionEvent.ACTION_UP, 240f, 100f, 0))
+        assertEquals(0, dragEvents)
+        assertEquals(0, finalDragEvents)
+
+        // Holding still for >= 1000ms unlocks dragging cleanly
+        val t1 = android.os.SystemClock.uptimeMillis()
+        view.onTouchEvent(android.view.MotionEvent.obtain(t1, t1, android.view.MotionEvent.ACTION_DOWN, 100f, 100f, 0))
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(1_050, java.util.concurrent.TimeUnit.MILLISECONDS)
+        view.onTouchEvent(android.view.MotionEvent.obtain(t1, t1 + 1_050, android.view.MotionEvent.ACTION_MOVE, 240f, 180f, 0))
+        view.onTouchEvent(android.view.MotionEvent.obtain(t1, t1 + 1_100, android.view.MotionEvent.ACTION_UP, 240f, 180f, 0))
+        assertEquals(2, dragEvents)
+        assertEquals(1, finalDragEvents)
+    }
+
+    @Test
+    fun defaultInboxFilterFocusesOnLineTabInsteadOfAll() {
+        assertEquals(com.example.ui.SourceFilter.LINE, com.example.ui.MainUiState().selectedFilter)
+
+        val app = context.applicationContext as LinePreviewApp
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            val viewModel = androidx.lifecycle.ViewModelProvider(
+                store,
+                androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(app),
+            )[com.example.ui.MainViewModel::class.java]
+
+            val initialState = viewModel.uiState.value
+            assertEquals(com.example.ui.SourceFilter.LINE, initialState.selectedFilter)
+            assertEquals(true, initialState.showLineTabItem)
+            assertEquals(
+                com.example.ui.SourceFilter.LINE,
+                com.example.ui.MainViewModel.resolveEffectiveFilter(
+                    selected = com.example.ui.SourceFilter.LINE,
+                    showLineItem = true,
+                    showWorksItem = false,
+                    showGroupsItem = true,
+                ),
+            )
+            assertEquals(
+                com.example.ui.SourceFilter.ALL,
+                com.example.ui.MainViewModel.resolveEffectiveFilter(
+                    selected = com.example.ui.SourceFilter.LINE,
+                    showLineItem = false,
+                    showWorksItem = false,
+                    showGroupsItem = true,
+                ),
+            )
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun sameGroupMessagesFromMixedFormatsAndMembersUnifyIntoOneCardAndOneBubble() = runTest {
+        val me = Person.Builder().setName("我").build()
+        val chen = Person.Builder().setName("小陳").build()
+
+        // 1) MessagingStyle notification with member count suffix "(15)"
+        val style = NotificationCompat.MessagingStyle(me)
+            .setConversationTitle("熱軋廠A班 (15)")
+            .setGroupConversation(true)
+            .addMessage("早班已點名", 10_000L, chen)
+        val notif1 = NotificationCompat.Builder(context, "test")
+            .setSmallIcon(R.drawable.ic_notification_preview)
+            .setStyle(style)
+            .build()
+        val ext1 = NotificationContentExtractor.extractFromNotification(
+            notification = notif1,
+            packageName = AppSource.LINE.primaryPackageName,
+            source = AppSource.LINE,
+            postTime = 10_000L,
+        )!!
+        assertEquals(true, ext1.isGroupChat)
+        val (key1, canonicalName1) = repository.resolveCanonicalConversation(
+            source = AppSource.LINE,
+            senderName = ext1.senderName,
+            isGroupChat = ext1.isGroupChat,
+        )
+        repository.recordIncomingBatch(key1, ext1.payloads.map { it.copy(senderName = canonicalName1) })
+
+        // 2) Fallback notification where EXTRA_SUB_TEXT is group name (without count) and EXTRA_TITLE is member name
+        val notif2 = NotificationCompat.Builder(context, "test")
+            .setSmallIcon(R.drawable.ic_notification_preview)
+            .setContentTitle("大雄")
+            .setSubText("熱軋廠A班")
+            .setContentText("設備檢查完成")
+            .build()
+        val ext2 = NotificationContentExtractor.extractFromNotification(
+            notification = notif2,
+            packageName = AppSource.LINE.primaryPackageName,
+            source = AppSource.LINE,
+            postTime = 20_000L,
+        )!!
+        assertEquals(true, ext2.isGroupChat)
+        assertEquals("熱軋廠A班", ext2.senderName)
+        assertEquals("大雄", ext2.payloads.first().subSender)
+        val (key2, canonicalName2) = repository.resolveCanonicalConversation(
+            source = AppSource.LINE,
+            senderName = ext2.senderName,
+            isGroupChat = ext2.isGroupChat,
+        )
+        assertEquals(key1, key2)
+        repository.recordIncomingBatch(key2, ext2.payloads.map { it.copy(senderName = canonicalName2) })
+
+        // 3) Fallback notification using "Member @ Group" and "Group：Member" formats
+        val notif3 = NotificationCompat.Builder(context, "test")
+            .setSmallIcon(R.drawable.ic_notification_preview)
+            .setContentTitle("阿美 @ 熱軋廠A班")
+            .setContentText("補貨到了")
+            .build()
+        val ext3 = NotificationContentExtractor.extractFromNotification(
+            notification = notif3,
+            packageName = AppSource.LINE.primaryPackageName,
+            source = AppSource.LINE,
+            postTime = 30_000L,
+        )!!
+        assertEquals("熱軋廠A班", ext3.senderName)
+        assertEquals("阿美", ext3.payloads.first().subSender)
+        val (key3, canonicalName3) = repository.resolveCanonicalConversation(
+            source = AppSource.LINE,
+            senderName = ext3.senderName,
+            isGroupChat = ext3.isGroupChat,
+        )
+        assertEquals(key1, key3)
+        repository.recordIncomingBatch(key3, ext3.payloads.map { it.copy(senderName = canonicalName3) })
+
+        val notif4 = NotificationCompat.Builder(context, "test")
+            .setSmallIcon(R.drawable.ic_notification_preview)
+            .setContentTitle("熱軋廠A班：小華")
+            .setContentText("收到，馬上處理")
+            .build()
+        val ext4 = NotificationContentExtractor.extractFromNotification(
+            notification = notif4,
+            packageName = AppSource.LINE.primaryPackageName,
+            source = AppSource.LINE,
+            postTime = 40_000L,
+        )!!
+        assertEquals("熱軋廠A班", ext4.senderName)
+        assertEquals("小華", ext4.payloads.first().subSender)
+        val (key4, canonicalName4) = repository.resolveCanonicalConversation(
+            source = AppSource.LINE,
+            senderName = ext4.senderName,
+            isGroupChat = ext4.isGroupChat,
+        )
+        assertEquals(key1, key4)
+        repository.recordIncomingBatch(key4, ext4.payloads.map { it.copy(senderName = canonicalName4) })
+
+        // Verify ONE unified conversation summary with all 4 members and unread messages
+        val summaries = repository.conversationSummaries.first()
+        assertEquals(1, summaries.size)
+        val groupSummary = summaries.first()
+        assertEquals(true, groupSummary.isGroupChat)
+        assertEquals(4, groupSummary.unreadCount)
+        assertEquals(4, groupSummary.totalMessageCount)
+        assertEquals(listOf("小陳", "大雄", "阿美", "小華"), groupSummary.groupMembers)
+
+        // Verify ONE unified floating bubble for the group showing aggregated count and latest member/message
+        val prefsRepo = PreferencesRepository(context)
+        prefsRepo.setBubbleEnabled(true)
+        prefsRepo.setBubbleSeparatePerSender(true)
+        val controller = FloatingBubbleOverlayController(
+            context = context,
+            messageRepository = repository,
+            preferencesRepository = prefsRepo,
+            pendingIntentStore = PendingIntentStore(),
+            previewNotificationManager = PreviewNotificationManager(
+                context = context,
+                messageRepository = repository,
+                pendingIntentStore = PendingIntentStore(),
+                avatarStore = AvatarStore(),
+            ),
+            avatarStore = AvatarStore(),
+        )
+        controller.showBubbleForConversationNow(key4)
+        val bubbles = controller.inAppBubbles.first()
+        assertEquals(1, bubbles.size)
+        val bubble = bubbles.first()
+        assertEquals(key1, bubble.conversationKey)
+        assertEquals(true, bubble.isGroupChat)
+        assertEquals(4, bubble.unreadCount)
+        assertEquals("小華", bubble.subSender)
+        assertEquals("收到，馬上處理", bubble.latestMessage)
+    }
+
+    @Test
+    fun bubbleTimersSupportHourMinuteSecondUpToOneHourAndNeverOption() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+
+        assertEquals(Triple(1, 0, 0), com.example.data.BubblePreferences.splitHms(3600))
+        assertEquals(Triple(0, 12, 34), com.example.data.BubblePreferences.splitHms(754))
+        assertEquals(3600, com.example.data.BubblePreferences.combineHms(hours = 2, minutes = 30, seconds = 15))
+        assertEquals(0, com.example.data.BubblePreferences.combineHms(hours = 0, minutes = 0, seconds = 0))
+        assertEquals("永不", com.example.data.BubblePreferences.formatDurationLabel(0))
+        assertEquals("1 小時", com.example.data.BubblePreferences.formatDurationLabel(3600))
+        assertEquals("2 分 5 秒", com.example.data.BubblePreferences.formatDurationLabel(125))
+
+        // Custom H/M/S values up to 1 hour (3600s) and "永不" (0s) persist on all 4 timers
+        prefsRepo.setBubbleMessageAutoHideSeconds(3600)
+        prefsRepo.setBubbleFadeAfterSeconds(754)
+        prefsRepo.setBubbleEdgeDockIdleSeconds(0) // "永不"
+        prefsRepo.setBubbleAutoHideSeconds(5000) // clamped to max 3600s
+
+        val bubble = prefsRepo.preferencesFlow.first().bubble
+        assertEquals(3600, bubble.messageAutoHideSeconds)
+        assertEquals(754, bubble.fadeAfterSeconds)
+        assertEquals(0, bubble.edgeDockIdleSeconds)
+        assertEquals(3600, bubble.autoHideSeconds)
+
+        prefsRepo.setBubbleMessageAutoHideSeconds(0)
+        prefsRepo.setBubbleFadeAfterSeconds(0)
+        prefsRepo.setBubbleAutoHideSeconds(0)
+        val neverBubble = prefsRepo.preferencesFlow.first().bubble
+        assertEquals(0, neverBubble.messageAutoHideSeconds)
+        assertEquals(0, neverBubble.fadeAfterSeconds)
+        assertEquals(0, neverBubble.autoHideSeconds)
+    }
+
+    @Test
+    fun groupChatSeparatesGroupAvatarFromIndividualMemberAvatars() {
+        val groupBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.MAGENTA)
+        }
+        val aliceBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.CYAN)
+        }
+        val bobBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.YELLOW)
+        }
+
+        val me = Person.Builder().setName("我").build()
+        val alice = Person.Builder().setName("Alice").setIcon(IconCompat.createWithBitmap(aliceBmp)).build()
+        val bob = Person.Builder().setName("Bob").setIcon(IconCompat.createWithBitmap(bobBmp)).build()
+
+        val style = NotificationCompat.MessagingStyle(me)
+            .setConversationTitle("設計討論群")
+            .setGroupConversation(true)
+            .addMessage("圖檔我上傳了", 1_000L, alice)
+            .addMessage("收到，我來確認", 2_000L, bob)
+
+        val notification = NotificationCompat.Builder(context, "test")
+            .setSmallIcon(R.drawable.ic_notification_preview)
+            .setLargeIcon(groupBmp)
+            .setStyle(style)
+            .build()
+
+        val extractedGroupBmp = NotificationContentExtractor.extractConversationAvatarBitmap(
+            context = context,
+            notification = notification,
+            isGroupChat = true,
+        )
+        assertNotNull(extractedGroupBmp)
+        assertEquals(android.graphics.Color.MAGENTA, extractedGroupBmp!!.getPixel(16, 16))
+
+        val memberMap = NotificationContentExtractor.extractMemberAvatarBitmaps(
+            context = context,
+            notification = notification,
+            groupName = "設計討論群",
+        )
+        assertEquals(2, memberMap.size)
+        assertEquals(android.graphics.Color.CYAN, memberMap["Alice"]!!.getPixel(16, 16))
+        assertEquals(android.graphics.Color.YELLOW, memberMap["Bob"]!!.getPixel(16, 16))
+
+        val store = AvatarStore()
+        val convKey = MessageRepository.buildConversationKey(AppSource.LINE, "設計討論群")
+        store.put(convKey, extractedGroupBmp)
+        memberMap.forEach { (member, bmp) ->
+            store.put(AvatarStore.buildMemberAvatarKey(convKey, member), bmp)
+        }
+
+        assertEquals(android.graphics.Color.MAGENTA, store.get(convKey)!!.getPixel(16, 16))
+        assertEquals(
+            android.graphics.Color.CYAN,
+            store.get(AvatarStore.buildMemberAvatarKey(convKey, "Alice"))!!.getPixel(16, 16),
+        )
+        assertEquals(
+            android.graphics.Color.YELLOW,
+            store.get(AvatarStore.buildMemberAvatarKey(convKey, "Bob"))!!.getPixel(16, 16),
+        )
+    }
 }
+

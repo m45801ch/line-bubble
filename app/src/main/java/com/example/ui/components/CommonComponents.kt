@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -7,32 +9,47 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AppSource
 import com.example.ui.PermissionStatus
@@ -42,6 +59,192 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+
+private val AvatarPalette = listOf(
+    Color(0xFF06C755),
+    Color(0xFF1677FF),
+    Color(0xFF0EA5E9),
+    Color(0xFF8B5CF6),
+    Color(0xFFEC4899),
+    Color(0xFFF59E0B),
+    Color(0xFF10B981),
+    Color(0xFF6366F1),
+)
+
+@Composable
+fun ThreeDotsMenuButton(
+    masterEnabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("open_left_drawer_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "開啟左側功能選單",
+                tint = MaterialTheme.colorScheme.onBackground,
+            )
+        }
+        if (!masterEnabled) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 10.dp, end = 10.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.error),
+            )
+        }
+    }
+}
+
+@Composable
+fun HelpIconButton(
+    title: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    testTag: String? = null,
+) {
+    var showDialog by remember { mutableStateOf(false) }
+
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.HelpOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            title = {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showDialog = false },
+                    modifier = Modifier.testTag("help_dialog_confirm"),
+                ) {
+                    Text("我知道了")
+                }
+            },
+            shape = RoundedCornerShape(20.dp),
+        )
+    }
+
+    IconButton(
+        onClick = { showDialog = true },
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.HelpOutline,
+            contentDescription = "${title}說明",
+            tint = tint,
+            modifier = Modifier.size(19.dp),
+        )
+    }
+}
+
+@Composable
+fun SenderAvatar(
+    bitmap: Bitmap?,
+    senderName: String,
+    source: AppSource,
+    isGroupChat: Boolean,
+    modifier: Modifier = Modifier,
+    size: Dp = 52.dp,
+) {
+    val brand = LocalBrandColors.current
+    val badgeColor = when {
+        isGroupChat -> brand.groupAccent
+        source == AppSource.LINE -> brand.lineAccent
+        else -> brand.worksAccent
+    }
+    val fallbackBg = remember(senderName, isGroupChat) {
+        if (isGroupChat) {
+            brand.groupAccent
+        } else {
+            val idx = abs(senderName.hashCode()) % AvatarPalette.size
+            AvatarPalette[idx]
+        }
+    }
+    val initialText = remember(senderName) {
+        senderName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    }
+    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
+
+    Box(
+        modifier = modifier.size(size),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(if (imageBitmap != null) MaterialTheme.colorScheme.surfaceVariant else fallbackBg)
+                .border(
+                    width = if (isGroupChat) 1.5.dp else 0.5.dp,
+                    color = if (isGroupChat) brand.groupBorder else MaterialTheme.colorScheme.outlineVariant,
+                    shape = CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (imageBitmap != null) {
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = "$senderName 大頭貼",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (isGroupChat) {
+                Icon(
+                    imageVector = Icons.Rounded.Groups,
+                    contentDescription = "$senderName 群組頭像",
+                    tint = Color.White,
+                    modifier = Modifier.size(size * 0.5f),
+                )
+            } else {
+                Text(
+                    text = initialText,
+                    color = Color.White,
+                    fontSize = (size.value * 0.38f).sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        // Bottom-right corner badge dot (group violet vs LINE green vs WORKS blue)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .size(16.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(2.dp)
+                .clip(CircleShape)
+                .background(badgeColor),
+        )
+    }
+}
 
 @Composable
 fun SourceBadge(
@@ -139,6 +342,7 @@ fun PermissionSetupBanner(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -151,13 +355,15 @@ fun PermissionSetupBanner(
                     text = "還差一步即可開始擷取連環訊息",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                HelpIconButton(
+                    title = "通知權限說明",
+                    description = "請授權讀取通知（僅於本機處理 LINE / LINE WORKS 通知）並允許發送展開式預覽通知。",
+                    tint = brand.onWarningContainer,
+                    testTag = "help_permission_banner",
                 )
             }
-
-            Text(
-                text = "請授權讀取通知（僅於本機處理 LINE / LINE WORKS 通知）並允許發送展開式預覽通知。",
-                style = MaterialTheme.typography.bodySmall,
-            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -199,6 +405,20 @@ fun PermissionSetupBanner(
                 }
             }
         }
+    }
+}
+
+fun formatLineChatTimestamp(timestamp: Long): String {
+    val msgCal = Calendar.getInstance().apply { timeInMillis = timestamp }
+    val nowCal = Calendar.getInstance()
+    val sameDay = msgCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR) &&
+        msgCal.get(Calendar.DAY_OF_YEAR) == nowCal.get(Calendar.DAY_OF_YEAR)
+    val sameYear = msgCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR)
+
+    return when {
+        sameDay -> SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp))
+        sameYear -> SimpleDateFormat("MM/dd", Locale.getDefault()).format(Date(timestamp))
+        else -> SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()).format(Date(timestamp))
     }
 }
 

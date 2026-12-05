@@ -28,6 +28,14 @@ data class BrandColors(
     val unreadBorder: Color,
     val unreadAccent: Color,
     val onUnreadContainer: Color,
+    val groupAccent: Color,
+    val groupContainer: Color,
+    val groupBorder: Color,
+    val onGroupContainer: Color,
+    val chatCanvasPersonal: Color,
+    val chatCanvasGroup: Color,
+    val chatBubbleIncoming: Color,
+    val chatBubbleOnIncoming: Color,
 )
 
 val LocalBrandColors = staticCompositionLocalOf {
@@ -45,6 +53,14 @@ val LocalBrandColors = staticCompositionLocalOf {
         unreadBorder = UnreadBorderLight,
         unreadAccent = UnreadAccentLight,
         onUnreadContainer = OnUnreadContainerLight,
+        groupAccent = GroupAccentLight,
+        groupContainer = GroupContainerLight,
+        groupBorder = GroupBorderLight,
+        onGroupContainer = OnGroupContainerLight,
+        chatCanvasPersonal = ChatCanvasPersonalLight,
+        chatCanvasGroup = ChatCanvasGroupLight,
+        chatBubbleIncoming = ChatBubbleIncomingLight,
+        chatBubbleOnIncoming = ChatBubbleOnIncomingLight,
     )
 }
 
@@ -117,6 +133,14 @@ fun LinePreviewTheme(
             unreadBorder = UnreadBorderDark,
             unreadAccent = UnreadAccentDark,
             onUnreadContainer = OnUnreadContainerDark,
+            groupAccent = GroupAccentDark,
+            groupContainer = GroupContainerDark,
+            groupBorder = GroupBorderDark,
+            onGroupContainer = OnGroupContainerDark,
+            chatCanvasPersonal = ChatCanvasPersonalDark,
+            chatCanvasGroup = ChatCanvasGroupDark,
+            chatBubbleIncoming = ChatBubbleIncomingDark,
+            chatBubbleOnIncoming = ChatBubbleOnIncomingDark,
         )
     } else {
         BrandColors(
@@ -133,6 +157,14 @@ fun LinePreviewTheme(
             unreadBorder = UnreadBorderLight,
             unreadAccent = UnreadAccentLight,
             onUnreadContainer = OnUnreadContainerLight,
+            groupAccent = GroupAccentLight,
+            groupContainer = GroupContainerLight,
+            groupBorder = GroupBorderLight,
+            onGroupContainer = OnGroupContainerLight,
+            chatCanvasPersonal = ChatCanvasPersonalLight,
+            chatCanvasGroup = ChatCanvasGroupLight,
+            chatBubbleIncoming = ChatBubbleIncomingLight,
+            chatBubbleOnIncoming = ChatBubbleOnIncomingLight,
         )
     }
 

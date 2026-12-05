@@ -22,13 +22,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Swipe
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -38,6 +40,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -45,6 +48,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -65,7 +69,9 @@ import com.example.data.BubblePreferences
 import com.example.data.BubbleSwipeAction
 import com.example.data.SwipeDirection
 import com.example.service.ActiveBubbleState
+import com.example.ui.components.HelpIconButton
 import com.example.ui.components.InteractiveFloatingBubble
+import com.example.ui.components.ThreeDotsMenuButton
 import com.example.ui.theme.LocalBrandColors
 import com.example.ui.theme.MonoCounterStyle
 import kotlin.math.roundToInt
@@ -73,7 +79,9 @@ import kotlin.math.roundToInt
 @Composable
 fun BubbleSettingsScreen(
     bubblePrefs: BubblePreferences,
+    masterEnabled: Boolean = true,
     hasOverlayPermission: Boolean,
+    onOpenLeftMenu: () -> Unit = {},
     onRequestOverlayPermission: () -> Unit,
     onToggleBubbleEnabled: (Boolean) -> Unit,
     onToggleShowMessageContent: (Boolean) -> Unit,
@@ -164,16 +172,25 @@ fun BubbleSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ThreeDotsMenuButton(
+                    masterEnabled = masterEnabled,
+                    onClick = onOpenLeftMenu,
+                )
                 Text(
                     text = stringResource(R.string.nav_bubble),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = "支援自由拖拽位置、自訂大小、閒置貼邊隱藏與多發送者獨立氣泡",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                HelpIconButton(
+                    title = stringResource(R.string.nav_bubble),
+                    description = "支援長按 1 秒震動後拖移位置、自訂大小、大頭貼切邊收合，以及同群組所有成員整合顯示於單一小氣泡。",
+                    testTag = "help_bubble_overview",
                 )
             }
         }
@@ -201,6 +218,7 @@ fun BubbleSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -213,25 +231,26 @@ fun BubbleSettingsScreen(
                             contentDescription = null,
                             modifier = Modifier.size(22.dp),
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (hasOverlayPermission) {
-                                    "已授權「顯示在其他應用程式上層」"
-                                } else {
-                                    "尚未授權懸浮視窗權限"
-                                },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = if (hasOverlayPermission) {
-                                    "收到 LINE / LINE WORKS 新訊息時，會在任何畫面彈出小氣泡。"
-                                } else {
-                                    "開啟權限後，小氣泡就能在使用其他 App 時直接浮現於畫面上。"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
+                        Text(
+                            text = if (hasOverlayPermission) {
+                                "已授權「顯示在其他應用程式上層」"
+                            } else {
+                                "尚未授權懸浮視窗權限"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        HelpIconButton(
+                            title = "懸浮視窗權限說明",
+                            description = if (hasOverlayPermission) {
+                                "收到 LINE / LINE WORKS 新訊息時，會在任何畫面彈出小氣泡。"
+                            } else {
+                                "開啟權限後，小氣泡就能在使用其他 App 時直接浮現於畫面上。"
+                            },
+                            tint = if (hasOverlayPermission) brand.onLineContainer else brand.onWarningContainer,
+                            testTag = "help_overlay_permission",
+                        )
                     }
 
                     if (!hasOverlayPermission) {
@@ -256,15 +275,10 @@ fun BubbleSettingsScreen(
 
         // 2. Live Interactive Bubble Sandbox
         item {
-            BubbleSectionCard(title = "即時氣泡互動預覽") {
-                Text(
-                    text = "按住拖移可自由擺放到任意位置；快速輕撥可測試四向滑動動作；閒置後會貼近螢幕邊緣，點擊邊緣提示即可呼出。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
+            BubbleSectionCard(
+                title = "即時氣泡互動預覽",
+                helpDescription = "長按氣泡 1 秒並在震動提示後可拖移位置；快速輕撥可測試四向手勢；靠右時訊息自動改在左側，閒置後以大頭貼切邊收合。",
+            ) {
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -276,7 +290,7 @@ fun BubbleSettingsScreen(
                             color = MaterialTheme.colorScheme.outlineVariant,
                             shape = RoundedCornerShape(16.dp),
                         )
-                        .padding(10.dp),
+                        .padding(vertical = 10.dp),
                 ) {
                     val containerW = maxWidth.value
                     val containerH = maxHeight.value
@@ -454,7 +468,6 @@ fun BubbleSettingsScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
                         modifier = Modifier.weight(1f),
@@ -467,18 +480,16 @@ fun BubbleSettingsScreen(
                             tint = brand.lineAccent,
                             modifier = Modifier.size(22.dp),
                         )
-                        Column {
-                            Text(
-                                text = "收到 LINE 訊息時彈出小氣泡",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(
-                                text = "顯示傳送人預設大頭貼與來源標記",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            text = "收到 LINE 訊息時彈出小氣泡",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
                     }
+                    HelpIconButton(
+                        title = "收到 LINE 訊息時彈出小氣泡",
+                        description = "顯示傳送人預設大頭貼與來源標記；來自同一群組的訊息會自動集中在同一個群組小氣泡中。",
+                        testTag = "help_bubble_enabled",
+                    )
                     Switch(
                         checked = bubblePrefs.bubbleEnabled,
                         onCheckedChange = onToggleBubbleEnabled,
@@ -494,19 +505,17 @@ fun BubbleSettingsScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "顯示傳入訊息內容",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            text = "關閉後氣泡僅顯示大頭貼與未讀數，保護旁人窺視隱私",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        text = "顯示傳入訊息內容",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HelpIconButton(
+                        title = "顯示傳入訊息內容",
+                        description = "關閉後氣泡僅顯示大頭貼與未讀數，保護旁人窺視隱私。",
+                        testTag = "help_show_message_content",
+                    )
                     Switch(
                         checked = bubblePrefs.showMessageContent,
                         onCheckedChange = {
@@ -519,51 +528,17 @@ fun BubbleSettingsScreen(
 
                 AnimatedVisibility(visible = bubblePrefs.showMessageContent) {
                     Column(modifier = Modifier.padding(top = 10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "訊息內容幾秒後自動隱藏",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(
-                                text = if (bubblePrefs.messageAutoHideSeconds == 0) {
-                                    "持續顯示"
-                                } else {
-                                    "${bubblePrefs.messageAutoHideSeconds} 秒後"
-                                },
-                                style = MonoCounterStyle,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        Text(
-                            text = "僅自動隱藏氣泡旁的文字訊息，圓形小氣泡會繼續保留（與整個氣泡隱藏分開設定）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        DurationSettingRow(
+                            title = "訊息內容幾秒後自動隱藏",
+                            currentSeconds = bubblePrefs.messageAutoHideSeconds,
+                            helpDescription = "僅自動隱藏氣泡旁的文字訊息，圓形小氣泡會繼續保留（與整個氣泡隱藏分開設定）。最長可設定 1 小時，亦可選擇「永不」。",
+                            helpTestTag = "help_message_auto_hide",
+                            chipTagPrefix = "message_auto_hide",
+                            onSecondsChange = { sec ->
+                                sandboxResetKey++
+                                onMessageAutoHideSecondsChange(sec)
+                            },
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            listOf(0, 3, 5, 8, 12, 15).forEach { sec ->
-                                FilterChip(
-                                    selected = bubblePrefs.messageAutoHideSeconds == sec,
-                                    onClick = {
-                                        sandboxResetKey++
-                                        onMessageAutoHideSecondsChange(sec)
-                                    },
-                                    label = {
-                                        Text(if (sec == 0) "不隱藏訊息" else "${sec} 秒")
-                                    },
-                                    modifier = Modifier.testTag("message_auto_hide_chip_$sec"),
-                                )
-                            }
-                        }
                     }
                 }
 
@@ -575,23 +550,17 @@ fun BubbleSettingsScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "不同發送者各自顯示獨立小氣泡",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            text = if (bubblePrefs.separateBubblesPerSender) {
-                                "每位傳訊聯絡人或群組會各自擁有獨立氣泡，互不覆蓋"
-                            } else {
-                                "所有新進訊息共用單一氣泡並依序替換更新"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        text = "不同發送者各自顯示獨立小氣泡",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HelpIconButton(
+                        title = "不同發送者各自顯示獨立小氣泡",
+                        description = "開啟時每位個人聯絡人或每個群組會各自擁有獨立氣泡（同一群組的所有成員訊息會集中在該群組的單一小氣泡上）；關閉時所有新進訊息共用單一氣泡並依序替換更新。",
+                        testTag = "help_separate_per_sender",
+                    )
                     Switch(
                         checked = bubblePrefs.separateBubblesPerSender,
                         onCheckedChange = onToggleSeparatePerSender,
@@ -660,40 +629,15 @@ fun BubbleSettingsScreen(
                     color = MaterialTheme.colorScheme.outlineVariant,
                 )
 
-                // Fade After N Seconds
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "顯示幾秒後變為透明",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Text(
-                        text = if (bubblePrefs.fadeAfterSeconds == 0) "不變透明" else "${bubblePrefs.fadeAfterSeconds} 秒後",
-                        style = MonoCounterStyle,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(0, 2, 4, 6, 10).forEach { sec ->
-                        FilterChip(
-                            selected = bubblePrefs.fadeAfterSeconds == sec,
-                            onClick = { onFadeAfterSecondsChange(sec) },
-                            label = {
-                                Text(if (sec == 0) "不變透明" else "${sec} 秒")
-                            },
-                        )
-                    }
-                }
+                // Fade After Custom Duration
+                DurationSettingRow(
+                    title = "顯示幾秒後變為透明",
+                    currentSeconds = bubblePrefs.fadeAfterSeconds,
+                    helpDescription = "設定氣泡顯示後等待多久轉為半透明；最長可設定 1 小時，亦可選擇「永不」。",
+                    helpTestTag = "help_fade_after",
+                    chipTagPrefix = "fade_after",
+                    onSecondsChange = onFadeAfterSecondsChange,
+                )
 
                 AnimatedVisibility(visible = bubblePrefs.fadeAfterSeconds > 0) {
                     Column(modifier = Modifier.padding(top = 8.dp)) {
@@ -730,19 +674,17 @@ fun BubbleSettingsScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "閒置時自動貼邊隱藏",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            text = "開啟後閒置一段時間會收合到手機左右邊緣，點擊邊緣提示可呼出",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        text = "閒置時自動貼邊隱藏",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HelpIconButton(
+                        title = "閒置時自動貼邊隱藏",
+                        description = "開啟後閒置一段時間會以原本大頭貼切邊收合到手機左右邊緣，點擊即可呼出。",
+                        testTag = "help_edge_dock",
+                    )
                     Switch(
                         checked = bubblePrefs.edgeDockEnabled,
                         onCheckedChange = onToggleEdgeDockEnabled,
@@ -752,38 +694,14 @@ fun BubbleSettingsScreen(
 
                 AnimatedVisibility(visible = bubblePrefs.edgeDockEnabled) {
                     Column(modifier = Modifier.padding(top = 10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "閒置幾秒後貼邊",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                text = "${bubblePrefs.edgeDockIdleSeconds} 秒後",
-                                style = MonoCounterStyle,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            listOf(1, 3, 6, 10, 15, 20).forEach { sec ->
-                                FilterChip(
-                                    selected = bubblePrefs.edgeDockIdleSeconds == sec,
-                                    onClick = { onEdgeDockIdleSecondsChange(sec) },
-                                    label = { Text("${sec} 秒") },
-                                    modifier = Modifier.testTag("edge_dock_chip_$sec"),
-                                )
-                            }
-                        }
+                        DurationSettingRow(
+                            title = "閒置多久後貼邊",
+                            currentSeconds = bubblePrefs.edgeDockIdleSeconds,
+                            helpDescription = "設定操作閒置多久後自動貼邊收合；最長可設定 1 小時，選擇「永不」則不會自動貼邊。",
+                            helpTestTag = "help_edge_dock_timer",
+                            chipTagPrefix = "edge_dock",
+                            onSecondsChange = onEdgeDockIdleSecondsChange,
+                        )
 
                         Spacer(modifier = Modifier.height(10.dp))
 
@@ -842,71 +760,24 @@ fun BubbleSettingsScreen(
                     color = MaterialTheme.colorScheme.outlineVariant,
                 )
 
-                // Auto Hide Entire Bubble After N Seconds (completely independent from messageAutoHideSeconds)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "小氣泡幾秒後完全關閉隱藏",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Text(
-                        text = if (bubblePrefs.autoHideSeconds == 0) "持續顯示" else "${bubblePrefs.autoHideSeconds} 秒後",
-                        style = MonoCounterStyle,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                Text(
-                    text = "時間到後關閉整個小氣泡（與「訊息內容自動隱藏」獨立運作）",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                // Auto Hide Entire Bubble After Custom Duration (completely independent from messageAutoHideSeconds)
+                DurationSettingRow(
+                    title = "小氣泡幾秒後完全關閉隱藏",
+                    currentSeconds = bubblePrefs.autoHideSeconds,
+                    helpDescription = "時間到後關閉整個小氣泡（與「訊息內容自動隱藏」獨立運作）；最長可設定 1 小時，亦可選擇「永不」。",
+                    helpTestTag = "help_bubble_auto_hide",
+                    chipTagPrefix = "bubble_auto_hide",
+                    onSecondsChange = onAutoHideSecondsChange,
                 )
-
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(0, 5, 10, 15, 20, 30).forEach { sec ->
-                        FilterChip(
-                            selected = bubblePrefs.autoHideSeconds == sec,
-                            onClick = { onAutoHideSecondsChange(sec) },
-                            label = {
-                                Text(if (sec == 0) "不自動關閉" else "${sec} 秒")
-                            },
-                            modifier = Modifier.testTag("bubble_auto_hide_chip_$sec"),
-                        )
-                    }
-                }
             }
         }
 
         // 5. Tap + Four-Directional Swipe Gesture Customizer
         item {
-            BubbleSectionCard(title = "點擊與四向滑動自訂操作") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Swipe,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "可自由定製「點擊小氣泡」及上／下／左／右滑動時要執行的功能",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
+            BubbleSectionCard(
+                title = "點擊與四向滑動自訂操作",
+                helpDescription = "可自由定製「點擊小氣泡」及上／下／左／右滑動時要執行的功能，點擊任一方向右側可更換動作。",
+            ) {
                 TapActionConfigRow(
                     action = bubblePrefs.tapAction,
                     onClick = { editingTapAction = true },
@@ -933,6 +804,7 @@ fun BubbleSettingsScreen(
 @Composable
 private fun BubbleSectionCard(
     title: String,
+    helpDescription: String? = null,
     content: @Composable () -> Unit,
 ) {
     Surface(
@@ -947,12 +819,24 @@ private fun BubbleSectionCard(
         shape = RoundedCornerShape(18.dp),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (helpDescription != null) {
+                    HelpIconButton(
+                        title = title,
+                        description = helpDescription,
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(12.dp))
             content()
         }
@@ -970,7 +854,7 @@ private fun SwipeDirectionRow(
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp)
+            .padding(vertical = 8.dp)
             .testTag("swipe_config_${direction.name.lowercase()}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -993,22 +877,17 @@ private fun SwipeDirectionRow(
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = direction.label,
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    text = action.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                text = direction.label,
+                style = MaterialTheme.typography.titleSmall,
+            )
         }
 
-        Spacer(modifier = Modifier.width(10.dp))
+        HelpIconButton(
+            title = "${direction.label}：${action.label}",
+            description = action.description,
+            testTag = "help_swipe_${direction.name.lowercase()}",
+        )
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1047,7 +926,7 @@ private fun TapActionConfigRow(
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp)
+            .padding(vertical = 8.dp)
             .testTag("tap_config_row"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1070,22 +949,17 @@ private fun TapActionConfigRow(
                     modifier = Modifier.size(18.dp),
                 )
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "點擊小氣泡",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    text = action.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                text = "點擊小氣泡",
+                style = MaterialTheme.typography.titleSmall,
+            )
         }
 
-        Spacer(modifier = Modifier.width(10.dp))
+        HelpIconButton(
+            title = "點擊小氣泡：${action.label}",
+            description = action.description,
+            testTag = "help_tap_action",
+        )
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1158,6 +1032,252 @@ private fun ActionPickerDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("完成")
+            }
+        },
+    )
+}
+
+@Composable
+private fun DurationSettingRow(
+    title: String,
+    currentSeconds: Int,
+    helpDescription: String,
+    helpTestTag: String,
+    chipTagPrefix: String,
+    onSecondsChange: (Int) -> Unit,
+) {
+    var showPickerDialog by remember { mutableStateOf(false) }
+
+    if (showPickerDialog) {
+        DurationPickerDialog(
+            title = title,
+            initialSeconds = currentSeconds,
+            onConfirm = { newSeconds ->
+                onSecondsChange(newSeconds)
+                showPickerDialog = false
+            },
+            onDismiss = { showPickerDialog = false },
+        )
+    }
+
+    val statusLabel = if (currentSeconds == 0) {
+        "永不"
+    } else {
+        "${BubblePreferences.formatDurationLabel(currentSeconds)}後"
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = statusLabel,
+            style = MonoCounterStyle,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        HelpIconButton(
+            title = title,
+            description = helpDescription,
+            testTag = helpTestTag,
+        )
+    }
+
+    Spacer(modifier = Modifier.height(6.dp))
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FilterChip(
+            selected = currentSeconds == 0,
+            onClick = { onSecondsChange(0) },
+            label = { Text("永不") },
+            modifier = Modifier.testTag("${chipTagPrefix}_never_chip"),
+        )
+
+        FilterChip(
+            selected = currentSeconds > 0,
+            onClick = { showPickerDialog = true },
+            leadingIcon = {
+                Icon(
+                    imageVector = if (currentSeconds > 0) Icons.Rounded.Edit else Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+            label = {
+                Text(
+                    if (currentSeconds > 0) {
+                        val (h, m, s) = BubblePreferences.splitHms(currentSeconds)
+                        "設定：$h 小時 $m 分 $s 秒"
+                    } else {
+                        "自行輸入（時／分／秒）"
+                    },
+                )
+            },
+            modifier = Modifier.testTag("${chipTagPrefix}_custom_chip"),
+        )
+    }
+}
+
+@Composable
+private fun DurationPickerDialog(
+    title: String,
+    initialSeconds: Int,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val (initH, initM, initS) = remember(initialSeconds) { BubblePreferences.splitHms(initialSeconds) }
+    var hoursText by remember(initialSeconds) { mutableStateOf(initH.toString()) }
+    var minutesText by remember(initialSeconds) { mutableStateOf(initM.toString()) }
+    var secondsText by remember(initialSeconds) { mutableStateOf(initS.toString()) }
+
+    val parsedHours = (hoursText.toIntOrNull() ?: 0).coerceIn(0, 1)
+    val parsedMinutes = if (parsedHours >= 1) 0 else (minutesText.toIntOrNull() ?: 0).coerceIn(0, 59)
+    val parsedSeconds = if (parsedHours >= 1) 0 else (secondsText.toIntOrNull() ?: 0).coerceIn(0, 59)
+    val computedTotal = BubblePreferences.combineHms(parsedHours, parsedMinutes, parsedSeconds)
+    val overOneHourInput = ((hoursText.toIntOrNull() ?: 0) >= 1) &&
+        (((minutesText.toIntOrNull() ?: 0) > 0) || ((secondsText.toIntOrNull() ?: 0) > 0) || (hoursText.toIntOrNull() ?: 0) > 1)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "設定「$title」",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "請分別輸入小時、分鐘、秒（最長 1 小時 / 3600 秒；全為 0 即為「永不」）。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = hoursText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(1)
+                            val clamped = (digits.toIntOrNull() ?: 0).coerceIn(0, 1)
+                            hoursText = if (digits.isEmpty()) "" else clamped.toString()
+                            if (clamped >= 1) {
+                                minutesText = "0"
+                                secondsText = "0"
+                            }
+                        },
+                        label = { Text("小時") },
+                        suffix = { Text("時") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("duration_hours_input"),
+                    )
+
+                    OutlinedTextField(
+                        value = minutesText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(2)
+                            val clamped = (digits.toIntOrNull() ?: 0).coerceIn(0, 59)
+                            minutesText = if (digits.isEmpty()) "" else clamped.toString()
+                            if (clamped > 0 && parsedHours >= 1) {
+                                hoursText = "0"
+                            }
+                        },
+                        enabled = parsedHours == 0,
+                        label = { Text("分鐘") },
+                        suffix = { Text("分") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("duration_minutes_input"),
+                    )
+
+                    OutlinedTextField(
+                        value = secondsText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(2)
+                            val clamped = (digits.toIntOrNull() ?: 0).coerceIn(0, 59)
+                            secondsText = if (digits.isEmpty()) "" else clamped.toString()
+                            if (clamped > 0 && parsedHours >= 1) {
+                                hoursText = "0"
+                            }
+                        },
+                        enabled = parsedHours == 0,
+                        label = { Text("秒") },
+                        suffix = { Text("秒") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("duration_seconds_input"),
+                    )
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = if (computedTotal == 0) {
+                                "目前設定：永不"
+                            } else {
+                                "目前設定：${BubblePreferences.formatDurationLabel(computedTotal)}後（共 $computedTotal 秒）"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (overOneHourInput || computedTotal >= BubblePreferences.MAX_TIMER_SECONDS) {
+                            Text(
+                                text = "已達最長時間上限：1 小時（3600 秒）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = { onConfirm(0) },
+                    modifier = Modifier.testTag("duration_dialog_never"),
+                ) {
+                    Text("設為永不")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("取消")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(computedTotal) },
+                modifier = Modifier.testTag("duration_dialog_confirm"),
+            ) {
+                Text("確定")
             }
         },
     )

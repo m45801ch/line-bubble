@@ -29,6 +29,7 @@ data class UserPreferences(
     val masterEnabled: Boolean = true,
     val captureLineEnabled: Boolean = true,
     val captureLineWorksEnabled: Boolean = true,
+    val captureGroupsEnabled: Boolean = true,
     val showStackedNotificationEnabled: Boolean = true,
     val quietPreviewEnabled: Boolean = true,
     val keepOriginalNotification: Boolean = true,
@@ -48,6 +49,7 @@ class PreferencesRepository(private val context: Context) {
         val MASTER_ENABLED = booleanPreferencesKey("master_enabled")
         val CAPTURE_LINE = booleanPreferencesKey("capture_line_enabled")
         val CAPTURE_LINE_WORKS = booleanPreferencesKey("capture_line_works_enabled")
+        val CAPTURE_GROUPS = booleanPreferencesKey("capture_groups_enabled")
         val SHOW_STACKED_NOTIFICATION = booleanPreferencesKey("show_stacked_notification_enabled")
         val QUIET_PREVIEW = booleanPreferencesKey("quiet_preview_enabled")
         val KEEP_ORIGINAL_NOTIFICATION = booleanPreferencesKey("keep_original_notification")
@@ -83,8 +85,8 @@ class PreferencesRepository(private val context: Context) {
 
     val preferencesFlow: Flow<UserPreferences> = context.settingsDataStore.data.map { prefs ->
         val storedIdle = prefs[Keys.BUBBLE_EDGE_DOCK_IDLE_SECONDS]
-        val edgeDockEnabled = prefs[Keys.BUBBLE_EDGE_DOCK_ENABLED] ?: (storedIdle != 0)
-        val edgeDockIdleSeconds = (storedIdle?.takeIf { it > 0 } ?: 6).coerceIn(1, 30)
+        val edgeDockEnabled = prefs[Keys.BUBBLE_EDGE_DOCK_ENABLED] ?: true
+        val edgeDockIdleSeconds = (storedIdle ?: 6).coerceIn(0, BubblePreferences.MAX_TIMER_SECONDS)
 
         val replaceOriginal = prefs[Keys.REPLACE_ORIGINAL_NOTIFICATION] ?: false
         val keepOriginal = prefs[Keys.KEEP_ORIGINAL_NOTIFICATION] ?: !replaceOriginal
@@ -93,6 +95,7 @@ class PreferencesRepository(private val context: Context) {
             masterEnabled = prefs[Keys.MASTER_ENABLED] ?: true,
             captureLineEnabled = prefs[Keys.CAPTURE_LINE] ?: true,
             captureLineWorksEnabled = prefs[Keys.CAPTURE_LINE_WORKS] ?: true,
+            captureGroupsEnabled = prefs[Keys.CAPTURE_GROUPS] ?: true,
             showStackedNotificationEnabled = prefs[Keys.SHOW_STACKED_NOTIFICATION] ?: true,
             quietPreviewEnabled = prefs[Keys.QUIET_PREVIEW] ?: true,
             keepOriginalNotification = keepOriginal,
@@ -106,16 +109,16 @@ class PreferencesRepository(private val context: Context) {
             bubble = BubblePreferences(
                 bubbleEnabled = prefs[Keys.BUBBLE_ENABLED] ?: true,
                 showMessageContent = prefs[Keys.BUBBLE_SHOW_MESSAGE] ?: true,
-                messageAutoHideSeconds = (prefs[Keys.BUBBLE_MESSAGE_AUTO_HIDE_SECONDS] ?: 0).coerceIn(0, 30),
+                messageAutoHideSeconds = (prefs[Keys.BUBBLE_MESSAGE_AUTO_HIDE_SECONDS] ?: 0).coerceIn(0, BubblePreferences.MAX_TIMER_SECONDS),
                 bubbleSizeDp = (prefs[Keys.BUBBLE_SIZE_DP] ?: 60).coerceIn(44, 88),
                 bubbleOpacityPercent = (prefs[Keys.BUBBLE_OPACITY_PERCENT] ?: 95).coerceIn(20, 100),
-                fadeAfterSeconds = (prefs[Keys.BUBBLE_FADE_AFTER_SECONDS] ?: 4).coerceIn(0, 15),
+                fadeAfterSeconds = (prefs[Keys.BUBBLE_FADE_AFTER_SECONDS] ?: 4).coerceIn(0, BubblePreferences.MAX_TIMER_SECONDS),
                 fadedOpacityPercent = (prefs[Keys.BUBBLE_FADED_OPACITY_PERCENT] ?: 35).coerceIn(10, 85),
                 edgeDockEnabled = edgeDockEnabled,
                 edgeDockIdleSeconds = edgeDockIdleSeconds,
                 dockedOpacityPercent = (prefs[Keys.BUBBLE_DOCKED_OPACITY_PERCENT] ?: 75).coerceIn(15, 100),
                 dockedSizeDp = (prefs[Keys.BUBBLE_DOCKED_SIZE_DP] ?: 48).coerceIn(32, 80),
-                autoHideSeconds = (prefs[Keys.BUBBLE_AUTO_HIDE_SECONDS] ?: 0).coerceIn(0, 30),
+                autoHideSeconds = (prefs[Keys.BUBBLE_AUTO_HIDE_SECONDS] ?: 0).coerceIn(0, BubblePreferences.MAX_TIMER_SECONDS),
                 separateBubblesPerSender = prefs[Keys.BUBBLE_SEPARATE_PER_SENDER] ?: true,
                 tapAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_TAP_ACTION], BubbleSwipeAction.OPEN_CHAT),
                 swipeUpAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_SWIPE_UP], BubbleSwipeAction.CLOSE_BUBBLE),
@@ -138,6 +141,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setCaptureLineWorksEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.CAPTURE_LINE_WORKS] = enabled }
+    }
+
+    suspend fun setCaptureGroupsEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.CAPTURE_GROUPS] = enabled }
     }
 
     suspend fun setShowStackedNotificationEnabled(enabled: Boolean) {
@@ -198,7 +205,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setBubbleMessageAutoHideSeconds(seconds: Int) {
-        context.settingsDataStore.edit { it[Keys.BUBBLE_MESSAGE_AUTO_HIDE_SECONDS] = seconds.coerceIn(0, 30) }
+        context.settingsDataStore.edit { it[Keys.BUBBLE_MESSAGE_AUTO_HIDE_SECONDS] = seconds.coerceIn(0, BubblePreferences.MAX_TIMER_SECONDS) }
     }
 
     suspend fun setBubbleSizeDp(sizeDp: Int) {
@@ -210,7 +217,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setBubbleFadeAfterSeconds(seconds: Int) {
-        context.settingsDataStore.edit { it[Keys.BUBBLE_FADE_AFTER_SECONDS] = seconds.coerceIn(0, 15) }
+        context.settingsDataStore.edit { it[Keys.BUBBLE_FADE_AFTER_SECONDS] = seconds.coerceIn(0, BubblePreferences.MAX_TIMER_SECONDS) }
     }
 
     suspend fun setBubbleFadedOpacityPercent(percent: Int) {
@@ -222,7 +229,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setBubbleEdgeDockIdleSeconds(seconds: Int) {
-        context.settingsDataStore.edit { it[Keys.BUBBLE_EDGE_DOCK_IDLE_SECONDS] = seconds.coerceIn(1, 30) }
+        context.settingsDataStore.edit { it[Keys.BUBBLE_EDGE_DOCK_IDLE_SECONDS] = seconds.coerceIn(0, BubblePreferences.MAX_TIMER_SECONDS) }
     }
 
     suspend fun setBubbleDockedOpacityPercent(percent: Int) {
@@ -234,7 +241,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setBubbleAutoHideSeconds(seconds: Int) {
-        context.settingsDataStore.edit { it[Keys.BUBBLE_AUTO_HIDE_SECONDS] = seconds.coerceIn(0, 30) }
+        context.settingsDataStore.edit { it[Keys.BUBBLE_AUTO_HIDE_SECONDS] = seconds.coerceIn(0, BubblePreferences.MAX_TIMER_SECONDS) }
     }
 
     suspend fun setBubbleSeparatePerSender(separate: Boolean) {

@@ -10,10 +10,12 @@ import com.example.service.FloatingBubbleOverlayController
 import com.example.service.PreviewNotificationManager
 import com.example.service.TestMessageSimulator
 
+import java.io.File
+
 class LinePreviewApp : Application() {
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
     val pendingIntentStore: PendingIntentStore by lazy { PendingIntentStore() }
-    val avatarStore: AvatarStore by lazy { AvatarStore() }
+    val avatarStore: AvatarStore by lazy { AvatarStore(File(filesDir, "avatars")) }
     val preferencesRepository: PreferencesRepository by lazy { PreferencesRepository(this) }
     val messageRepository: MessageRepository by lazy {
         MessageRepository(

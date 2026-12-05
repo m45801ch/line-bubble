@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,19 +18,17 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material3.Switch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -46,25 +49,117 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AppSource
+import com.example.data.AvatarStore
 import com.example.data.MessageRecord
+import com.example.data.MessageRepository
+import com.example.ui.components.SenderAvatar
 import com.example.ui.components.SourceBadge
-import com.example.ui.components.formatDetailedTimestamp
 import com.example.ui.theme.LocalBrandColors
 import com.example.ui.theme.MonoTimestampStyle
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+private class LineIncomingBubbleShape(
+    private val showTail: Boolean,
+) : Shape {
+    override fun createOutline(
+        size: androidx.compose.ui.geometry.Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val tailWidth = if (showTail) with(density) { 7.dp.toPx() } else 0f
+        val radius = with(density) { 18.dp.toPx() }
+            .coerceAtMost(minOf((size.width - tailWidth) / 2f, size.height / 2f))
+        val topLeftRadius = if (showTail) with(density) { 4.dp.toPx() } else radius
+
+        val path = Path().apply {
+            val left = tailWidth
+            val right = size.width
+            val top = 0f
+            val bottom = size.height
+
+            if (showTail) {
+                moveTo(0f, with(density) { 3.dp.toPx() })
+                quadraticTo(
+                    tailWidth * 0.55f,
+                    0f,
+                    left + topLeftRadius,
+                    top,
+                )
+            } else {
+                moveTo(left + topLeftRadius, top)
+            }
+
+            lineTo(right - radius, top)
+            arcTo(
+                rect = Rect(right - 2 * radius, top, right, top + 2 * radius),
+                startAngleDegrees = -90f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+            lineTo(right, bottom - radius)
+            arcTo(
+                rect = Rect(right - 2 * radius, bottom - 2 * radius, right, bottom),
+                startAngleDegrees = 0f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+            lineTo(left + radius, bottom)
+            arcTo(
+                rect = Rect(left, bottom - 2 * radius, left + 2 * radius, bottom),
+                startAngleDegrees = 90f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+            if (showTail) {
+                lineTo(left, with(density) { 12.dp.toPx() })
+                quadraticTo(
+                    tailWidth * 0.35f,
+                    with(density) { 8.dp.toPx() },
+                    0f,
+                    with(density) { 3.dp.toPx() },
+                )
+            } else {
+                lineTo(left, top + topLeftRadius)
+                arcTo(
+                    rect = Rect(left, top, left + 2 * topLeftRadius, top + 2 * topLeftRadius),
+                    startAngleDegrees = 180f,
+                    sweepAngleDegrees = 90f,
+                    forceMoveTo = false,
+                )
+            }
+            close()
+        }
+        return Outline.Generic(path)
+    }
+}
 
 @Composable
 fun ConversationDetailScreen(
     messages: List<MessageRecord>,
+    avatarBitmap: Bitmap? = null,
+    avatarBitmaps: Map<String, Bitmap> = emptyMap(),
     highlightedUnreadIds: Set<Long> = emptySet(),
     enhancedNotificationEnabled: Boolean,
     showBackButton: Boolean,
@@ -82,6 +177,12 @@ fun ConversationDetailScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val latest = messages.lastOrNull()
+    val groupMembers = remember(messages) {
+        messages.mapNotNull { it.subSender?.trim()?.takeIf { s -> s.isNotEmpty() } }.distinct()
+    }
+    val isGroup = messages.any { it.isGroupChat } || groupMembers.isNotEmpty()
+
+    val canvasColor = if (isGroup) brand.chatCanvasGroup else brand.chatCanvasPersonal
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -115,18 +216,22 @@ fun ConversationDetailScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(canvasColor),
     ) {
-        // Header
+        // LINE-style Chatroom Top Bar
         Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp,
+            color = if (isGroup) {
+                brand.groupContainer.copy(alpha = 0.82f)
+            } else {
+                canvasColor.copy(alpha = 0.94f)
+            },
+            tonalElevation = 0.dp,
         ) {
             Column {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (showBackButton) {
@@ -137,32 +242,84 @@ fun ConversationDetailScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = stringResource(R.string.cd_back),
+                                tint = if (isGroup) brand.onGroupContainer else MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     } else {
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                    }
+
+                    if (latest != null) {
+                        SenderAvatar(
+                            bitmap = avatarBitmap,
+                            senderName = latest.senderName,
+                            source = latest.source,
+                            isGroupChat = isGroup,
+                            size = 40.dp,
+                            modifier = Modifier.testTag("detail_sender_avatar"),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
                     }
 
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            latest?.let { SourceBadge(source = it.source) }
                             Text(
                                 text = latest?.senderName ?: "對話預覽",
                                 style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isGroup) {
+                                    brand.onGroupContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
+                            if (latest != null) {
+                                if (isGroup) {
+                                    Surface(
+                                        color = brand.groupAccent.copy(alpha = 0.16f),
+                                        contentColor = brand.onGroupContainer,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.border(
+                                            width = 0.8.dp,
+                                            color = brand.groupBorder,
+                                            shape = RoundedCornerShape(8.dp),
+                                        ),
+                                    ) {
+                                        Text(
+                                            text = "群組",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                } else {
+                                    SourceBadge(source = latest.source)
+                                }
+                            }
                         }
                         Text(
-                            text = "依接收時間排序 • 共 ${messages.size} 則",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = if (isGroup && latest != null) {
+                                "來自群組「${latest.senderName}」• 共 ${messages.size} 則"
+                            } else {
+                                "共 ${messages.size} 則 • 點擊氣泡可複製"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isGroup) {
+                                brand.groupAccent
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
 
@@ -196,34 +353,36 @@ fun ConversationDetailScreen(
                     }
                 }
 
-                val groupMembers = remember(messages) {
-                    messages.mapNotNull { it.subSender?.trim()?.takeIf { s -> s.isNotEmpty() } }.distinct()
-                }
-                val isGroup = messages.any { it.isGroupChat } || groupMembers.isNotEmpty()
                 if (isGroup && groupMembers.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Groups,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = brand.groupAccent,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = "群組成員：",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = brand.onGroupContainer,
                         )
                         groupMembers.forEach { member ->
                             Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                color = brand.groupContainer,
+                                contentColor = brand.onGroupContainer,
                                 shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.border(
+                                    width = 0.8.dp,
+                                    color = brand.groupBorder,
+                                    shape = RoundedCornerShape(999.dp),
+                                ),
                             ) {
                                 Text(
                                     text = member,
@@ -235,7 +394,10 @@ fun ConversationDetailScreen(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(
+                    thickness = 0.7.dp,
+                    color = if (isGroup) brand.groupBorder else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                )
             }
         }
 
@@ -255,99 +417,80 @@ fun ConversationDetailScreen(
             }
         } else {
             val source = latest!!.source
-            val accent = if (source == AppSource.LINE) brand.lineAccent else brand.worksAccent
+            val accent = when {
+                isGroup -> brand.groupAccent
+                source == AppSource.LINE -> brand.lineAccent
+                else -> brand.worksAccent
+            }
+            val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .fillMaxWidth()
+                    .background(canvasColor),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                items(
+                itemsIndexed(
                     items = messages,
-                    key = { it.id },
-                ) { msg ->
+                    key = { _, msg -> msg.id },
+                ) { index, msg ->
+                    val prev = messages.getOrNull(index - 1)
+                    val isNewDay = prev == null || !isSameDay(prev.timestamp, msg.timestamp)
+                    val currentAuthor = msg.subSender?.takeIf { it.isNotBlank() } ?: msg.senderName
+                    val prevAuthor = prev?.let { it.subSender?.takeIf { s -> s.isNotBlank() } ?: it.senderName }
+                    val isFirstInBurst = isNewDay ||
+                        prevAuthor != currentAuthor ||
+                        (msg.timestamp - prev.timestamp) > 120_000L
+
                     val isMsgUnread = !msg.isRead || msg.id in highlightedUnreadIds
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(
-                                width = if (isMsgUnread) 1.5.dp else 1.dp,
-                                color = if (isMsgUnread) brand.unreadBorder else MaterialTheme.colorScheme.outlineVariant,
-                                shape = RoundedCornerShape(16.dp),
-                            ),
-                        color = if (isMsgUnread) brand.unreadMessageContainer else MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
-                            verticalAlignment = Alignment.Top,
+                    val isMsgGroup = msg.isGroupChat || !msg.subSender.isNullOrBlank() || isGroup
+
+                    if (isNewDay) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.16f),
+                                contentColor = Color.White,
+                                shape = RoundedCornerShape(999.dp),
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    if (isMsgUnread) {
-                                        Surface(
-                                            color = brand.unreadAccent,
-                                            contentColor = Color.White,
-                                            shape = RoundedCornerShape(999.dp),
-                                        ) {
-                                            Text(
-                                                text = "最新未讀",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                            )
-                                        }
-                                    }
-                                    if (!msg.subSender.isNullOrBlank()) {
-                                        Text(
-                                            text = msg.subSender,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = accent,
-                                        )
-                                    }
-                                    Text(
-                                        text = formatDetailedTimestamp(msg.timestamp),
-                                        style = MonoTimestampStyle,
-                                        color = if (isMsgUnread) {
-                                            brand.onUnreadContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                }
-
                                 Text(
-                                    text = msg.messageText,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-
-                            IconButton(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(msg.messageText))
-                                    onMessageCopied()
-                                },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ContentCopy,
-                                    contentDescription = stringResource(R.string.cd_copy_message),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
+                                    text = formatDateDivider(msg.timestamp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                                 )
                             }
                         }
                     }
+
+                    val rowMemberName = msg.subSender?.trim()?.takeIf { it.isNotEmpty() }
+                    val rowAvatarBitmap = if (isMsgGroup && rowMemberName != null) {
+                        avatarBitmaps[AvatarStore.buildMemberAvatarKey(msg.conversationKey, rowMemberName)]
+                            ?: avatarBitmaps[MessageRepository.buildConversationKey(msg.source, rowMemberName)]
+                    } else if (!isMsgGroup) {
+                        avatarBitmap
+                    } else {
+                        avatarBitmap
+                    }
+
+                    LineChatBubbleRow(
+                        msg = msg,
+                        avatarBitmap = rowAvatarBitmap,
+                        isGroup = isMsgGroup,
+                        isFirstInBurst = isFirstInBurst,
+                        isMsgUnread = isMsgUnread,
+                        formattedTime = timeFormatter.format(Date(msg.timestamp)),
+                        onCopy = {
+                            clipboard.setText(AnnotatedString(msg.messageText))
+                            onMessageCopied()
+                        },
+                    )
                 }
             }
 
@@ -362,7 +505,7 @@ fun ConversationDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(if (applyBottomNavInsets) Modifier.navigationBarsPadding() else Modifier)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                     ) {
                         Button(
                             onClick = { onOpenExternalChat(source, latest.packageName) },
@@ -372,7 +515,7 @@ fun ConversationDetailScreen(
                                 .testTag("open_external_chat_button"),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accent,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                contentColor = Color.White,
                             ),
                             shape = RoundedCornerShape(14.dp),
                         ) {
@@ -396,4 +539,177 @@ fun ConversationDetailScreen(
             }
         }
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LineChatBubbleRow(
+    msg: MessageRecord,
+    avatarBitmap: Bitmap?,
+    isGroup: Boolean,
+    isFirstInBurst: Boolean,
+    isMsgUnread: Boolean,
+    formattedTime: String,
+    onCopy: () -> Unit,
+) {
+    val brand = LocalBrandColors.current
+    val bubbleShape = remember(isFirstInBurst) { LineIncomingBubbleShape(showTail = isFirstInBurst) }
+    val bubbleBackground = when {
+        isMsgUnread -> brand.unreadMessageContainer
+        isGroup -> brand.groupContainer
+        else -> brand.chatBubbleIncoming
+    }
+    val bubbleTextColor = when {
+        isMsgUnread -> brand.onUnreadContainer
+        isGroup -> brand.onGroupContainer
+        else -> brand.chatBubbleOnIncoming
+    }
+    val avatarSlotSize = 36.dp
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = if (isFirstInBurst) 6.dp else 2.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        // Left: Avatar shown ONLY on first bubble of consecutive burst (just like LINE!)
+        // Inside a group chat, show the individual member's personal avatar (never the group icon) when sender is known.
+        if (isFirstInBurst) {
+            val memberName = msg.subSender?.trim()?.takeIf { it.isNotEmpty() }
+            val showPersonalStyleAvatar = !isGroup || memberName != null
+            SenderAvatar(
+                bitmap = avatarBitmap,
+                senderName = memberName ?: msg.senderName,
+                source = msg.source,
+                isGroupChat = !showPersonalStyleAvatar,
+                size = avatarSlotSize,
+                modifier = Modifier.testTag("chat_row_avatar_${msg.id}"),
+            )
+        } else {
+            Spacer(modifier = Modifier.width(avatarSlotSize))
+        }
+
+        Spacer(modifier = Modifier.width(6.dp))
+
+        Column(
+            modifier = Modifier.weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (isGroup && isFirstInBurst) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(start = 8.dp),
+                ) {
+                    if (!msg.subSender.isNullOrBlank()) {
+                        Text(
+                            text = msg.subSender,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = brand.groupAccent,
+                        )
+                    }
+                    Surface(
+                        color = brand.groupContainer,
+                        contentColor = brand.onGroupContainer,
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .border(0.7.dp, brand.groupBorder, RoundedCornerShape(999.dp))
+                            .testTag("detail_group_origin_badge"),
+                    ) {
+                        Text(
+                            text = "來自群組：${msg.senderName}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                // LINE-style Speech Bubble
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = 264.dp)
+                        .shadow(elevation = 0.8.dp, shape = bubbleShape, clip = false)
+                        .clip(bubbleShape)
+                        .background(bubbleBackground)
+                        .then(
+                            when {
+                                isMsgUnread -> Modifier.border(1.dp, brand.unreadBorder, bubbleShape)
+                                isGroup -> Modifier.border(0.8.dp, brand.groupBorder, bubbleShape)
+                                else -> Modifier
+                            },
+                        )
+                        .combinedClickable(
+                            onClick = onCopy,
+                            onLongClick = onCopy,
+                        )
+                        .padding(
+                            start = if (isFirstInBurst) 19.dp else 13.dp,
+                            end = 13.dp,
+                            top = 8.dp,
+                            bottom = 8.dp,
+                        )
+                        .testTag("chat_bubble_${msg.id}"),
+                ) {
+                    Text(
+                        text = msg.messageText,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 15.sp,
+                            lineHeight = 21.sp,
+                        ),
+                        color = bubbleTextColor,
+                    )
+                }
+
+                // Bottom-right Timestamp (and unread indicator above time, mirroring LINE's layout)
+                Column(
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                    modifier = Modifier.padding(bottom = 2.dp),
+                ) {
+                    if (isMsgUnread) {
+                        Text(
+                            text = "最新",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = brand.unreadAccent,
+                        )
+                    }
+                    Text(
+                        text = formattedTime,
+                        style = MonoTimestampStyle.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun isSameDay(t1: Long, t2: Long): Boolean {
+    val c1 = Calendar.getInstance().apply { timeInMillis = t1 }
+    val c2 = Calendar.getInstance().apply { timeInMillis = t2 }
+    return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
+        c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
+}
+
+private fun formatDateDivider(timestamp: Long): String {
+    val msgCal = Calendar.getInstance().apply { timeInMillis = timestamp }
+    val nowCal = Calendar.getInstance()
+    val sameDay = msgCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR) &&
+        msgCal.get(Calendar.DAY_OF_YEAR) == nowCal.get(Calendar.DAY_OF_YEAR)
+    if (sameDay) {
+        return "今天"
+    }
+    return SimpleDateFormat("M月d日 (E)", Locale.TRADITIONAL_CHINESE).format(Date(timestamp))
 }

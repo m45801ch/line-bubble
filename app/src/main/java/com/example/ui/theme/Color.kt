@@ -51,3 +51,25 @@ val UnreadMessageDark = Color(0xFF3A2517)
 val UnreadBorderDark = Color(0xFF9A3412)
 val UnreadAccentDark = Color(0xFFFB923C)
 val OnUnreadContainerDark = Color(0xFFFED7AA)
+
+// Group Chat Distinct Tokens (Violet / Indigo)
+val GroupAccentLight = Color(0xFF6D28D9)
+val GroupContainerLight = Color(0xFFF3EEFF)
+val GroupBorderLight = Color(0xFFC4B5FD)
+val OnGroupContainerLight = Color(0xFF4C1D95)
+
+val GroupAccentDark = Color(0xFFA78BFA)
+val GroupContainerDark = Color(0xFF1F1636)
+val GroupBorderDark = Color(0xFF5B21B6)
+val OnGroupContainerDark = Color(0xFFEDE9FE)
+
+// LINE-style Chatroom Canvas & Speech Bubble Tokens
+val ChatCanvasPersonalLight = Color(0xFFE7DFCF)
+val ChatCanvasGroupLight = Color(0xFFEBE5FA)
+val ChatBubbleIncomingLight = Color(0xFFFFFFFF)
+val ChatBubbleOnIncomingLight = Color(0xFF111827)
+
+val ChatCanvasPersonalDark = Color(0xFF0E1520)
+val ChatCanvasGroupDark = Color(0xFF171129)
+val ChatBubbleIncomingDark = Color(0xFF1D2838)
+val ChatBubbleOnIncomingDark = Color(0xFFF1F5F9)

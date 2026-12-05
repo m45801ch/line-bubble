@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +26,8 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -72,6 +74,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.MainUiState
+import com.example.ui.components.HelpIconButton
+import com.example.ui.components.ThreeDotsMenuButton
 import com.example.ui.theme.LocalBrandColors
 import com.example.ui.theme.MonoCounterStyle
 
@@ -79,8 +83,10 @@ import com.example.ui.theme.MonoCounterStyle
 @Composable
 fun SettingsScreen(
     uiState: MainUiState,
+    onOpenLeftMenu: () -> Unit = {},
     onToggleCaptureLine: (Boolean) -> Unit,
     onToggleCaptureLineWorks: (Boolean) -> Unit,
+    onToggleCaptureGroups: (Boolean) -> Unit,
     onToggleStackedNotification: (Boolean) -> Unit,
     onToggleQuietPreview: (Boolean) -> Unit,
     onToggleKeepOriginalNotification: (Boolean) -> Unit,
@@ -107,6 +113,11 @@ fun SettingsScreen(
     var showClearAllDialog by remember { mutableStateOf(false) }
     var pendingDeleteControl by remember { mutableStateOf<ChatControlEntity?>(null) }
     var showSoundSettingsSheet by remember { mutableStateOf(false) }
+    var isChatControlsVisible by remember { mutableStateOf(true) }
+
+    val personalControls = remember(uiState.chatControls) {
+        uiState.chatControls.filter { !it.isGroupChat }
+    }
 
     val customSoundTitle = remember(uiState.preferences.customSystemSoundUri) {
         PreviewNotificationManager.resolveSoundTitle(context, uiState.preferences.customSystemSoundUri)
@@ -177,16 +188,22 @@ fun SettingsScreen(
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = "設定替換通知提示音",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "選擇替換原版通知時要播放的系統通知音，或自動沿用 LINE / LINE WORKS 原來的通知聲音。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "設定替換通知提示音",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HelpIconButton(
+                        title = "設定替換通知提示音",
+                        description = "選擇替換原版通知時要播放的系統通知音，或自動沿用 LINE / LINE WORKS 原來的通知聲音。",
+                        testTag = "help_sound_sheet",
+                    )
+                }
 
                 // Mode 1: System Notification Sound
                 val isSystemMode = uiState.preferences.replaceSoundMode == ReplaceSoundMode.SYSTEM_SOUND
@@ -300,18 +317,17 @@ fun SettingsScreen(
                                 selected = isFollowOriginalMode,
                                 onClick = { onChangeReplaceSoundMode(ReplaceSoundMode.FOLLOW_ORIGINAL_APP) },
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "沿用 LINE / LINE WORKS 原來的聲音",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = "當收到 LINE / LINE WORKS 通知時自動擷取其頻道音效並套用；尚未擷取前會暫時使用系統通知音。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                            Text(
+                                text = "沿用 LINE / LINE WORKS 原來的聲音",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            HelpIconButton(
+                                title = "沿用 LINE / LINE WORKS 原來的聲音",
+                                description = "當收到 LINE / LINE WORKS 通知時自動擷取其頻道音效並套用；尚未擷取前會暫時使用系統通知音。",
+                                testTag = "help_follow_original_sound",
+                            )
                         }
 
                         Surface(
@@ -403,16 +419,25 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ThreeDotsMenuButton(
+                    masterEnabled = uiState.preferences.masterEnabled,
+                    onClick = onOpenLeftMenu,
+                )
                 Text(
                     text = stringResource(R.string.nav_settings),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = "純本機運作、無網路權限、不傳輸任何對話資料",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                HelpIconButton(
+                    title = stringResource(R.string.nav_settings),
+                    description = "純本機運作、無網路權限、不傳輸任何對話資料，所有訊息僅保留於本機端。",
+                    testTag = "help_settings_privacy_overview",
                 )
             }
         }
@@ -421,6 +446,7 @@ fun SettingsScreen(
         item {
             SettingsCard(title = "隱私與本機容量") {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -438,17 +464,16 @@ fun SettingsScreen(
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "訊息只留在自己的手機",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            text = "本應用未申請網路權限且關閉雲端備份，超過 300 則會自動淘汰最舊紀錄。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        text = "訊息只留在自己的手機",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HelpIconButton(
+                        title = "訊息只留在自己的手機",
+                        description = "本應用未申請網路權限且關閉雲端備份，超過 300 則會自動淘汰最舊紀錄。",
+                        testTag = "help_local_only_privacy",
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -491,28 +516,28 @@ fun SettingsScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "歷史訊息保留時長",
                         style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
                     )
                     Text(
                         text = formatRetentionLabel(uiState.preferences.historyRetentionHours),
                         style = MonoCounterStyle,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                    HelpIconButton(
+                        title = "歷史訊息保留時長",
+                        description = if (uiState.preferences.historyRetentionHours <= 0) {
+                            "目前設定為不限時間，最多保留最新 300 則本機訊息。"
+                        } else {
+                            "超過保留時長的歷史訊息會自動刪除，您也可以點選下方按鈕立即清理過期紀錄。"
+                        },
+                        testTag = "help_history_retention",
+                    )
                 }
-                Text(
-                    text = if (uiState.preferences.historyRetentionHours <= 0) {
-                        "目前不限時間，最多保留最新 300 則本機訊息"
-                    } else {
-                        "超過保留時長的歷史訊息會自動刪除，亦可立即清除"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
 
                 Spacer(modifier = Modifier.height(8.dp))
 
@@ -579,10 +604,10 @@ fun SettingsScreen(
                 SourceSwitchRow(
                     dotColor = brand.lineAccent,
                     title = "LINE",
-                    subtitle = if (uiState.permissionStatus.isLineInstalled) {
-                        "已偵測安裝 (jp.naver.line.android)"
+                    helpDescription = if (uiState.permissionStatus.isLineInstalled) {
+                        "已偵測安裝 (jp.naver.line.android)。開啟後將擷取 LINE 的個人與群組通知並提供預覽。"
                     } else {
-                        "此裝置尚未安裝 LINE"
+                        "此裝置尚未安裝 LINE (jp.naver.line.android)。開啟後可於安裝後自動擷取 LINE 訊息，亦可先使用測試功能預覽。"
                     },
                     checked = uiState.preferences.captureLineEnabled,
                     onCheckedChange = onToggleCaptureLine,
@@ -597,10 +622,10 @@ fun SettingsScreen(
                 SourceSwitchRow(
                     dotColor = brand.worksAccent,
                     title = "LINE WORKS",
-                    subtitle = if (uiState.permissionStatus.isLineWorksInstalled) {
-                        "已偵測安裝 (com.worksmobile.works)"
+                    helpDescription = if (uiState.permissionStatus.isLineWorksInstalled) {
+                        "已偵測安裝 (com.worksmobile.works)。開啟後將擷取 LINE WORKS 的通知進行預覽。"
                     } else {
-                        "此裝置尚未安裝 LINE WORKS"
+                        "此裝置尚未安裝 LINE WORKS (com.worksmobile.works)。開啟後將於安裝後自動擷取，亦可透過測試功能體驗。"
                     },
                     checked = uiState.preferences.captureLineWorksEnabled,
                     onCheckedChange = onToggleCaptureLineWorks,
@@ -612,22 +637,34 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.outlineVariant,
                 )
 
+                SourceSwitchRow(
+                    dotColor = brand.groupAccent,
+                    title = "接收群組訊息",
+                    helpDescription = "開啟後會擷取並顯示來自群組的訊息與氣泡，同群組的所有成員訊息會整合在同一個群組卡片與同一個小氣泡內；關閉後，新的群組通知會保留原樣、不進入預覽。",
+                    checked = uiState.preferences.captureGroupsEnabled,
+                    onCheckedChange = onToggleCaptureGroups,
+                    testTag = "switch_capture_groups",
+                )
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "通知列下拉連環預覽",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            text = "在系統通知列產生可下拉逐則閱讀的預覽卡片",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        text = "通知列下拉連環預覽",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HelpIconButton(
+                        title = "通知列下拉連環預覽",
+                        description = "在系統通知列產生可下拉逐則閱讀的預覽卡片。",
+                        testTag = "help_stacked_notification",
+                    )
                     Switch(
                         checked = uiState.preferences.showStackedNotificationEnabled,
                         onCheckedChange = onToggleStackedNotification,
@@ -643,27 +680,17 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "靜音預覽模式（保留原版時建議開啟）",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            text = when {
-                                uiState.preferences.keepOriginalNotification &&
-                                    uiState.preferences.replaceOriginalNotification ->
-                                    "目前已同時開啟「保留」與「替換」原始通知，本預覽強制維持靜音，僅播放 LINE 原始通知音"
-                                uiState.preferences.replaceOriginalNotification ->
-                                    "目前已開啟「替換 LINE 原始通知」，提示音改由下方「原始通知選項」控制"
-                                else ->
-                                    "由原版 LINE 發出提示音，本預覽通知不重複響鈴震動"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        text = "靜音預覽模式",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HelpIconButton(
+                        title = "靜音預覽模式",
+                        description = "保留原版 LINE 通知時建議開啟：由原版 LINE 發出提示音，本預覽通知不重複響鈴震動。若同時開啟「保留」與「替換」原始通知，本預覽強制維持靜音；若僅開啟「替換」，提示音改由下方「原始通知選項」控制。",
+                        testTag = "help_quiet_preview",
+                    )
                     Switch(
                         checked = uiState.preferences.quietPreviewEnabled,
                         enabled = !uiState.preferences.replaceOriginalNotification,
@@ -676,7 +703,10 @@ fun SettingsScreen(
 
         // 2b. Original Notification Independent Toggles
         item {
-            SettingsCard(title = "原始通知選項") {
+            SettingsCard(
+                title = "原始通知選項",
+                helpDescription = "設定是否保留原版 LINE / LINE WORKS 通知，或由本工具以智能堆疊通知取代，並自訂替換時的提示音效。",
+            ) {
                 OriginalNotificationSwitchRow(
                     title = "保留 LINE 原始通知",
                     description = "保留原版 LINE / LINE WORKS 通知與其提示音。若與下方「替換」同時開啟，將僅播放 LINE 原始通知音。",
@@ -705,11 +735,20 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .testTag("banner_both_keep_replace_active"),
                     ) {
-                        Text(
-                            text = "目前同時開啟「保留」與「替換」，本 App 預覽通知會保持靜音，僅播放 LINE 原始通知音。",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp),
-                        )
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "已同時開啟「保留」與「替換」（僅播放原音）",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            HelpIconButton(
+                                title = "保留與替換同時開啟",
+                                description = "目前同時開啟「保留」與「替換」，本 App 預覽通知會保持靜音，僅播放 LINE 原始通知音。",
+                            )
+                        }
                     }
                 } else if (uiState.preferences.replaceOriginalNotification) {
                     HorizontalDivider(
@@ -731,20 +770,17 @@ fun SettingsScreen(
                             }
                             .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "替換通知時播放提示音與震動",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(
-                                text = "由於已取代並移除原版 LINE 通知，開啟此項可由本 App 發出新訊息提示音（點擊可設定音效）",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "替換通知時播放提示音與震動",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        HelpIconButton(
+                            title = "替換通知時播放提示音與震動",
+                            description = "由於已取代並移除原版 LINE 通知，開啟此項可由本 App 發出新訊息提示音（點擊此項目或下方音效按鈕可替換系統通知音／沿用 LINE 原音）。",
+                            testTag = "help_replace_with_sound",
+                        )
                         Switch(
                             checked = uiState.preferences.replaceWithSoundEnabled,
                             onCheckedChange = onToggleReplaceWithSound,
@@ -855,92 +891,152 @@ fun SettingsScreen(
             }
         }
 
-        // 2c. Per-Chat Control List
+        // 2c. Per-Chat Control List (Personal Contacts only, Collapsible; Group control handled via global switch & inside group chats)
         item {
-            SettingsCard(title = "個別聊天控制") {
-                Text(
-                    text = "可針對特定聯絡人或群組獨立開啟或關閉增強通知（含智能堆疊、取代原始通知與懸浮氣泡）。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                if (uiState.chatControls.isEmpty()) {
-                    Text(
-                        text = "尚未記錄任何聊天室，收到或測試訊息後即可在此個別控制。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    uiState.chatControls.forEachIndexed { index, control ->
-                        val dotColor = if (control.source == AppSource.LINE) brand.lineAccent else brand.worksAccent
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        shape = RoundedCornerShape(18.dp),
+                    ),
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { isChatControlsVisible = !isChatControlsVisible }
+                            .minimumInteractiveComponentSize()
+                            .padding(vertical = 2.dp)
+                            .testTag("toggle_chat_controls_visibility"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "個別聊天控制",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "個人聯絡人 ${personalControls.size} 位",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        HelpIconButton(
+                            title = "個別聊天控制",
+                            description = "可針對特定個人聯絡人獨立開啟或關閉增強通知。群組訊息已統一以群組為單位運作，可由上方「接收群組訊息」或進入群組聊天室切換。",
+                            testTag = "help_chat_controls",
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            shape = RoundedCornerShape(999.dp),
                         ) {
                             Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(dotColor),
-                                )
-                                if (control.isGroupChat) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Groups,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = control.senderName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
-                                    Text(
-                                        text = buildString {
-                                            append(control.source.displayName)
-                                            if (control.isGroupChat) append(" · 群組")
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                IconButton(
-                                    onClick = { pendingDeleteControl = control },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("settings_delete_chat_$index"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "刪除與「${control.senderName}」的歷史訊息",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                                Switch(
-                                    checked = control.enhancedNotificationEnabled,
-                                    onCheckedChange = { enabled -> onToggleChatEnhanced(control, enabled) },
-                                    modifier = Modifier.testTag("chat_control_switch_$index"),
+                                Text(
+                                    text = if (isChatControlsVisible) "點擊隱藏" else "點擊展開",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                                Icon(
+                                    imageVector = if (isChatControlsVisible) {
+                                        Icons.Rounded.ExpandLess
+                                    } else {
+                                        Icons.Rounded.ExpandMore
+                                    },
+                                    contentDescription = if (isChatControlsVisible) "隱藏個別聊天控制" else "展開個別聊天控制",
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
-                        if (index < uiState.chatControls.lastIndex) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+
+                    AnimatedVisibility(visible = isChatControlsVisible) {
+                        Column {
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            if (personalControls.isEmpty()) {
+                                Text(
+                                    text = "目前沒有個人訊息紀錄，收到或測試個人訊息後即可在此個別控制。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                )
+                            } else {
+                                personalControls.forEachIndexed { index, control ->
+                                    val dotColor = if (control.source == AppSource.LINE) {
+                                        brand.lineAccent
+                                    } else {
+                                        brand.worksAccent
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(dotColor),
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = control.senderName,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                )
+                                                Text(
+                                                    text = "${control.source.displayName} · 個人",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            IconButton(
+                                                onClick = { pendingDeleteControl = control },
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("settings_delete_chat_$index"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "刪除與「${control.senderName}」的歷史訊息",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                            Switch(
+                                                checked = control.enhancedNotificationEnabled,
+                                                onCheckedChange = { enabled -> onToggleChatEnhanced(control, enabled) },
+                                                modifier = Modifier.testTag("chat_control_switch_$index"),
+                                            )
+                                        }
+                                    }
+                                    if (index < personalControls.lastIndex) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -977,14 +1073,10 @@ fun SettingsScreen(
 
         // 4. Local Test Simulator
         item {
-            SettingsCard(title = "預覽效果測試") {
-                Text(
-                    text = "可立即模擬朋友或同事連傳 3 句訊息，測試通知列下拉展開與本機紀錄上限功能。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
+            SettingsCard(
+                title = "預覽效果測試",
+                helpDescription = "可立即模擬朋友或同事連傳多句訊息，測試通知列下拉展開、群組整合與本機紀錄上限功能。",
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1039,6 +1131,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsCard(
     title: String,
+    helpDescription: String? = null,
     content: @Composable () -> Unit,
 ) {
     Surface(
@@ -1053,12 +1146,24 @@ private fun SettingsCard(
         shape = RoundedCornerShape(18.dp),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (helpDescription != null) {
+                    HelpIconButton(
+                        title = title,
+                        description = helpDescription,
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(12.dp))
             content()
         }
@@ -1069,7 +1174,7 @@ private fun SettingsCard(
 private fun SourceSwitchRow(
     dotColor: Color,
     title: String,
-    subtitle: String,
+    helpDescription: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     testTag: String,
@@ -1077,7 +1182,6 @@ private fun SourceSwitchRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
             modifier = Modifier.weight(1f),
@@ -1090,15 +1194,13 @@ private fun SourceSwitchRow(
                     .clip(CircleShape)
                     .background(dotColor),
             )
-            Column {
-                Text(text = title, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(text = title, style = MaterialTheme.typography.titleSmall)
         }
+        HelpIconButton(
+            title = title,
+            description = helpDescription,
+            testTag = "help_$testTag",
+        )
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
@@ -1120,7 +1222,7 @@ private fun PermissionRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(
             imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
@@ -1128,14 +1230,16 @@ private fun PermissionRow(
             tint = if (granted) brand.lineAccent else brand.onWarningContainer,
             modifier = Modifier.size(22.dp),
         )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.titleSmall)
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.weight(1f),
+        )
+        HelpIconButton(
+            title = title,
+            description = description,
+            testTag = "help_$testTag",
+        )
         if (granted) {
             Surface(
                 color = brand.lineContainer,
@@ -1174,19 +1278,19 @@ private fun OriginalNotificationSwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.titleSmall)
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.weight(1f),
+        )
+        HelpIconButton(
+            title = title,
+            description = description,
+            testTag = "help_$testTag",
+        )
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
