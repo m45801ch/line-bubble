@@ -28,15 +28,15 @@
 
 檔案：`app/src/main/java/com/example/ui/screens/SettingsScreen.kt`
 
-- 維持 `Row` 左右並排，兩顆按鈕皆使用 `Modifier.weight(1f)`。
+- 「測試 WORKS」改為單列（獨立一整列）顯示，不再與「測試 LINE」並排。
+- 兩顆按鈕改用 `Column` 直向堆疊，各自 `fillMaxWidth()`。
 - 兩顆按鈕文字設定：
   - `maxLines = 1`
   - `softWrap = false`
   - `overflow = TextOverflow.Ellipsis`
-- 適度縮小按鈕水平 `contentPadding`，確保 360dp 寬度下「測試 WORKS」可完整顯示。
-- 兩顆按鈕套用相同高度約束，避免字型縮放或內容差異造成高低不一。
+- 兩顆按鈕套用相同高度約束（`heightIn(min = 48.dp)`），確保高度一致。
 
-驗收：在 360dp 寬度與預設字型縮放下，「測試 LINE」與「測試 WORKS」皆為單行，按鈕頂端與底端對齊。
+驗收：兩顆按鈕高度相同，「測試 WORKS」位於「測試 LINE」下一列。
 
 ### 2. 個別聊天控制獨立頁
 
@@ -132,7 +132,13 @@ ChatControlsScreen(
 自動驗證：
 
 - `./gradlew compileDebugKotlin --no-daemon`
-- `./gradlew testDebugUnitTest --no-daemon`（現有 37 項需全數通過）
+- `./gradlew testDebugUnitTest --no-daemon`（全部測試需全數通過）
+
+新增測試：
+
+- `settingsTestButtonsStackInSingleColumnWithEqualHeight`：驗證兩顆測試按鈕高度相同，且「測試 WORKS」位於下一列。
+- `chatControlsScreenListsPersonalContactsWithAvatarAndToggle`：驗證只列個人聯絡人、顯示頭像與開關、開關可切換。
+- `chatControlsScreenShowsEmptyStateWithoutPersonalContacts`：驗證無個人聯絡人時顯示空狀態。
 
 手動驗證：
 
@@ -142,7 +148,7 @@ ChatControlsScreen(
 4. 刪除確認後，該聯絡人從列表消失。
 5. 沒有個人聯絡人時顯示空狀態。
 6. 設定頁不再出現「個別聊天控制」。
-7. 360dp 寬度下「測試 LINE」與「測試 WORKS」皆為單行且等高。
+7. 「測試 LINE」與「測試 WORKS」改為上下兩列，各佔滿整列且等高。
 8. 平板寬版可從抽屜切換到新頁，返回鍵回到收件匣。
 
 ## 影響檔案

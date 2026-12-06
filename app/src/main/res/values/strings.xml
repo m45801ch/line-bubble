@@ -8,6 +8,7 @@
     <string name="nav_inbox">訊息預覽</string>
     <string name="nav_bubble">懸浮氣泡</string>
     <string name="nav_settings">隱私與設定</string>
+    <string name="nav_chat_controls">個別聊天控制</string>
     <string name="action_grant_overlay">開啟懸浮氣泡權限</string>
     <string name="filter_all">全部</string>
     <string name="filter_line">LINE</string>

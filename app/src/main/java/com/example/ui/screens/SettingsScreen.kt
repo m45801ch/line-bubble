@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,11 +26,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -77,10 +75,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.MainUiState
 import com.example.ui.components.HelpIconButton
+import com.example.ui.components.SettingsCard
 import com.example.ui.components.ThreeDotsMenuButton
 import com.example.ui.theme.LocalBrandColors
 import com.example.ui.theme.MonoCounterStyle
@@ -105,8 +105,6 @@ fun SettingsScreen(
     onPreviewCurrentSound: () -> Unit,
     onHistoryRetentionChange: (Int) -> Unit,
     onPurgeExpiredNow: () -> Unit,
-    onToggleChatEnhanced: (ChatControlEntity, Boolean) -> Unit,
-    onDeleteConversation: (String) -> Unit,
     onRequestNotificationAccess: () -> Unit,
     onRequestPostNotification: () -> Unit,
     onTriggerLineTestBurst: () -> Unit,
@@ -117,14 +115,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val brand = LocalBrandColors.current
     var showClearAllDialog by remember { mutableStateOf(false) }
-    var pendingDeleteControl by remember { mutableStateOf<ChatControlEntity?>(null) }
     var showSoundSettingsSheet by remember { mutableStateOf(false) }
     var showCustomRetentionDialog by remember { mutableStateOf(false) }
-    var isChatControlsVisible by remember { mutableStateOf(true) }
-
-    val personalControls = remember(uiState.chatControls) {
-        uiState.chatControls.filter { !it.isGroupChat }
-    }
 
     val customSoundTitle = remember(uiState.preferences.customSystemSoundUri) {
         PreviewNotificationManager.resolveSoundTitle(context, uiState.preferences.customSystemSoundUri)
@@ -134,29 +126,6 @@ fun SettingsScreen(
     }
     val capturedWorksTitle = remember(uiState.preferences.capturedWorksSoundUri) {
         PreviewNotificationManager.resolveSoundTitle(context, uiState.preferences.capturedWorksSoundUri)
-    }
-
-    pendingDeleteControl?.let { control ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteControl = null },
-            title = { Text("刪除「${control.senderName}」的歷史訊息？") },
-            text = { Text("將僅刪除與此聯絡人的本機歷史紀錄，其他聯絡人紀錄會保留。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingDeleteControl = null
-                        onDeleteConversation(control.conversationKey)
-                    },
-                ) {
-                    Text("刪除紀錄", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteControl = null }) {
-                    Text("取消")
-                }
-            },
-        )
     }
 
     if (showClearAllDialog) {
@@ -939,157 +908,7 @@ fun SettingsScreen(
             }
         }
 
-        // 2c. Per-Chat Control List (Personal Contacts only, Collapsible; Group control handled via global switch & inside group chats)
-        item {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = RoundedCornerShape(18.dp),
-                    ),
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(18.dp),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { isChatControlsVisible = !isChatControlsVisible }
-                            .minimumInteractiveComponentSize()
-                            .padding(vertical = 2.dp)
-                            .testTag("toggle_chat_controls_visibility"),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "個別聊天控制",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "個人聯絡人 ${personalControls.size} 位",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        HelpIconButton(
-                            title = "個別聊天控制",
-                            description = "可針對特定個人聯絡人獨立開啟或關閉增強通知。群組訊息已統一以群組為單位運作，可由上方「接收群組訊息」或進入群組聊天室切換。",
-                            testTag = "help_chat_controls",
-                        )
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            shape = RoundedCornerShape(999.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = if (isChatControlsVisible) "點擊隱藏" else "點擊展開",
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                                Icon(
-                                    imageVector = if (isChatControlsVisible) {
-                                        Icons.Rounded.ExpandLess
-                                    } else {
-                                        Icons.Rounded.ExpandMore
-                                    },
-                                    contentDescription = if (isChatControlsVisible) "隱藏個別聊天控制" else "展開個別聊天控制",
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(visible = isChatControlsVisible) {
-                        Column {
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            if (personalControls.isEmpty()) {
-                                Text(
-                                    text = "目前沒有個人訊息紀錄，收到或測試個人訊息後即可在此個別控制。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                )
-                            } else {
-                                personalControls.forEachIndexed { index, control ->
-                                    val dotColor = if (control.source == AppSource.LINE) {
-                                        brand.lineAccent
-                                    } else {
-                                        brand.worksAccent
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.weight(1f),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(10.dp)
-                                                    .clip(CircleShape)
-                                                    .background(dotColor),
-                                            )
-                                            Column {
-                                                Text(
-                                                    text = control.senderName,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                )
-                                                Text(
-                                                    text = "${control.source.displayName} · 個人",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            IconButton(
-                                                onClick = { pendingDeleteControl = control },
-                                                modifier = Modifier
-                                                    .minimumInteractiveComponentSize()
-                                                    .testTag("settings_delete_chat_$index"),
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.DeleteOutline,
-                                                    contentDescription = "刪除與「${control.senderName}」的歷史訊息",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            }
-                                            Switch(
-                                                checked = control.enhancedNotificationEnabled,
-                                                onCheckedChange = { enabled -> onToggleChatEnhanced(control, enabled) },
-                                                modifier = Modifier.testTag("chat_control_switch_$index"),
-                                            )
-                                        }
-                                    }
-                                    if (index < personalControls.lastIndex) {
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        // 2c. Per-Chat Control moved to its own drawer page (ChatControlsScreen)
 
         // 3. System Permissions
         item {
@@ -1125,21 +944,24 @@ fun SettingsScreen(
                 title = "預覽效果測試",
                 helpDescription = "可立即模擬朋友或同事連傳多句訊息，測試通知列下拉展開、群組整合與本機紀錄上限功能。",
             ) {
-                Row(
+                // 「測試 WORKS」改為單列（獨立一列）顯示，避免與「測試 LINE」並排時
+                // 兩顆按鈕高度不一致。
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Button(
                         onClick = onTriggerLineTestBurst,
                         modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .testTag("test_line_burst_button"),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = brand.lineAccent,
                             contentColor = Color.White,
                         ),
                         shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
@@ -1147,20 +969,27 @@ fun SettingsScreen(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("測試 LINE", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = "測試 LINE",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
 
                     Button(
                         onClick = onTriggerWorksTestBurst,
                         modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .testTag("test_works_burst_button"),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = brand.worksAccent,
                             contentColor = Color.White,
                         ),
                         shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.NotificationsActive,
@@ -1168,52 +997,16 @@ fun SettingsScreen(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("測試 WORKS", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = "測試 WORKS",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SettingsCard(
-    title: String,
-    helpDescription: String? = null,
-    content: @Composable () -> Unit,
-) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
-                shape = RoundedCornerShape(18.dp),
-            ),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(18.dp),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                if (helpDescription != null) {
-                    HelpIconButton(
-                        title = title,
-                        description = helpDescription,
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            content()
         }
     }
 }

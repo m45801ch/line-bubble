@@ -27,6 +27,7 @@ import com.example.data.AttachmentStore
 import com.example.data.AvatarStore
 import com.example.data.BubblePreferences
 import com.example.data.BubbleSwipeAction
+import com.example.data.ChatControlEntity
 import com.example.data.IncomingAttachment
 import com.example.data.IncomingMessagePayload
 import com.example.data.MessageRecord
@@ -42,6 +43,7 @@ import com.example.service.PreviewNotificationManager
 import com.example.ui.MainUiState
 import com.example.ui.PermissionStatus
 import com.example.ui.screens.BubbleSettingsScreen
+import com.example.ui.screens.ChatControlsScreen
 import com.example.ui.screens.ConversationDetailScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.formatRetentionLabel
@@ -1433,8 +1435,6 @@ class ExampleRobolectricTest {
                     onPreviewCurrentSound = {},
                     onHistoryRetentionChange = { savedRetention = it },
                     onPurgeExpiredNow = {},
-                    onToggleChatEnhanced = { _, _ -> },
-                    onDeleteConversation = {},
                     onRequestNotificationAccess = {},
                     onRequestPostNotification = {},
                     onTriggerLineTestBurst = {},
@@ -1756,6 +1756,111 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("chat_attachment_1").performClick()
         composeRule.onNodeWithTag("attachment_viewer").assertExists()
         composeRule.onNodeWithTag("attachment_viewer_close").performClick()
+    }
+
+    @Test
+    fun settingsTestButtonsStackInSingleColumnWithEqualHeight() {
+        composeRule.setContent {
+            LinePreviewTheme {
+                SettingsScreen(
+                    uiState = MainUiState(),
+                    onToggleCaptureLine = {},
+                    onToggleCaptureLineWorks = {},
+                    onToggleCaptureGroups = {},
+                    onToggleStackedNotification = {},
+                    onToggleQuietPreview = {},
+                    onToggleKeepOriginalNotification = {},
+                    onToggleReplaceOriginalNotification = {},
+                    onToggleReplaceWithSound = {},
+                    onChangeReplaceSoundMode = {},
+                    onPickSystemNotificationSound = {},
+                    onResetSystemNotificationSound = {},
+                    onRefreshCapturedSounds = {},
+                    onPreviewCurrentSound = {},
+                    onHistoryRetentionChange = {},
+                    onPurgeExpiredNow = {},
+                    onRequestNotificationAccess = {},
+                    onRequestPostNotification = {},
+                    onTriggerLineTestBurst = {},
+                    onTriggerWorksTestBurst = {},
+                    onClearAllHistory = {},
+                )
+            }
+        }
+
+        // The test buttons live in the last card of the settings LazyColumn.
+        composeRule.onNodeWithTag("settings_lazy_column").performScrollToIndex(4)
+        composeRule.waitForIdle()
+
+        val lineBounds = composeRule.onNodeWithTag("test_line_burst_button").fetchSemanticsNode().boundsInRoot
+        val worksBounds = composeRule.onNodeWithTag("test_works_burst_button").fetchSemanticsNode().boundsInRoot
+
+        // Both buttons share the same height ...
+        assertEquals(lineBounds.height, worksBounds.height, 1.0f)
+        // ... and the WORKS button sits on its own row below the LINE button.
+        assertEquals(true, worksBounds.top >= lineBounds.bottom)
+    }
+
+    @Test
+    fun chatControlsScreenListsPersonalContactsWithAvatarAndToggle() {
+        val controls = listOf(
+            ChatControlEntity(
+                conversationKey = "LINE:王小明",
+                senderName = "王小明",
+                source = AppSource.LINE,
+                isGroupChat = false,
+                enhancedNotificationEnabled = true,
+            ),
+            ChatControlEntity(
+                conversationKey = "LINE:工作群組",
+                senderName = "工作群組",
+                source = AppSource.LINE,
+                isGroupChat = true,
+                enhancedNotificationEnabled = true,
+            ),
+        )
+        var toggledKey: String? = null
+        var toggledValue: Boolean? = null
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                ChatControlsScreen(
+                    uiState = MainUiState(chatControls = controls),
+                    onToggleChatEnhanced = { control, enabled ->
+                        toggledKey = control.conversationKey
+                        toggledValue = enabled
+                    },
+                    onDeleteConversation = {},
+                )
+            }
+        }
+
+        // Only personal contacts are listed, group chats are excluded.
+        composeRule.onNodeWithText("王小明").assertExists()
+        composeRule.onNodeWithText("工作群組").assertDoesNotExist()
+        composeRule.onNodeWithText("LINE · 個人").assertExists()
+        composeRule.onNodeWithTag("chat_control_avatar_0").assertExists()
+        composeRule.onNodeWithTag("chat_control_switch_0").assertExists()
+
+        composeRule.onNodeWithTag("chat_control_switch_0").performClick()
+        assertEquals("LINE:王小明", toggledKey)
+        assertEquals(false, toggledValue)
+    }
+
+    @Test
+    fun chatControlsScreenShowsEmptyStateWithoutPersonalContacts() {
+        composeRule.setContent {
+            LinePreviewTheme {
+                ChatControlsScreen(
+                    uiState = MainUiState(),
+                    onToggleChatEnhanced = { _, _ -> },
+                    onDeleteConversation = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("目前沒有個人訊息紀錄，收到或測試個人訊息後即可在此個別控制。").assertExists()
+        composeRule.onNodeWithText("個人聯絡人 0 位").assertExists()
     }
 }
 

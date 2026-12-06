@@ -38,11 +38,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BubbleChart
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.NotificationsPaused
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.NotificationsPaused
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
@@ -97,6 +99,7 @@ import com.example.ui.components.HelpIconButton
 import com.example.ui.components.InAppFloatingBubblesLayer
 import com.example.ui.screens.BubbleSettingsScreen
 import com.example.ui.screens.ConversationDetailScreen
+import com.example.ui.screens.ChatControlsScreen
 import com.example.ui.screens.InboxScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.LinePreviewTheme
@@ -105,6 +108,7 @@ import kotlinx.coroutines.launch
 
 private const val ROUTE_INBOX = "inbox"
 private const val ROUTE_BUBBLE = "bubble"
+private const val ROUTE_CHAT_CONTROLS = "chat_controls"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_DETAIL = "detail/{conversationKey}"
 
@@ -482,6 +486,33 @@ fun LinePreviewRoot(
                                     }
                                 }
 
+                                ROUTE_CHAT_CONTROLS -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .widthIn(max = 640.dp)
+                                            .align(Alignment.Center),
+                                    ) {
+                                        ChatControlsScreen(
+                                            uiState = uiState,
+                                            onOpenLeftMenu = openLeftDrawer,
+                                            onToggleChatEnhanced = { control, enabled ->
+                                                viewModel.setConversationEnhancedEnabled(
+                                                    conversationKey = control.conversationKey,
+                                                    senderName = control.senderName,
+                                                    source = control.source,
+                                                    isGroupChat = control.isGroupChat,
+                                                    enabled = enabled,
+                                                )
+                                            },
+                                            onDeleteConversation = { key ->
+                                                viewModel.deleteConversation(key)
+                                                scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
+                                            },
+                                        )
+                                    }
+                                }
+
                                 else -> {
                                     Box(
                                         modifier = Modifier
@@ -516,22 +547,6 @@ fun LinePreviewRoot(
                                                 viewModel.purgeExpiredNow()
                                                 scope.launch { snackbarHostState.showSnackbar("已清理過期歷史訊息") }
                                             },
-                                            onToggleChatEnhanced = { control, enabled ->
-                                                viewModel.setConversationEnhancedEnabled(
-                                                    conversationKey = control.conversationKey,
-                                                    senderName = control.senderName,
-                                                    source = control.source,
-                                                    isGroupChat = control.isGroupChat,
-                                                    enabled = enabled,
-                                                )
-                                            },
-                                            onDeleteConversation = { key ->
-                                                viewModel.deleteConversation(key)
-                                                if (selectedConversationKey == key) {
-                                                    selectedConversationKey = null
-                                                }
-                                                scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
-                                            },
                                             onRequestNotificationAccess = openListenerSettings,
                                             onRequestPostNotification = requestPostNotifications,
                                             onTriggerLineTestBurst = {
@@ -560,6 +575,7 @@ fun LinePreviewRoot(
                 val currentRoute = backStackEntry?.destination?.route
                 val isTopLevelRoute = currentRoute == ROUTE_INBOX ||
                     currentRoute == ROUTE_BUBBLE ||
+                    currentRoute == ROUTE_CHAT_CONTROLS ||
                     currentRoute == ROUTE_SETTINGS
 
                 LaunchedEffect(pendingDeepLinkKey) {
@@ -706,19 +722,6 @@ fun LinePreviewRoot(
                                         viewModel.purgeExpiredNow()
                                         scope.launch { snackbarHostState.showSnackbar("已清理過期歷史訊息") }
                                     },
-                                    onToggleChatEnhanced = { control, enabled ->
-                                        viewModel.setConversationEnhancedEnabled(
-                                            conversationKey = control.conversationKey,
-                                            senderName = control.senderName,
-                                            source = control.source,
-                                            isGroupChat = control.isGroupChat,
-                                            enabled = enabled,
-                                        )
-                                    },
-                                    onDeleteConversation = { key ->
-                                        viewModel.deleteConversation(key)
-                                        scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
-                                    },
                                     onRequestNotificationAccess = openListenerSettings,
                                     onRequestPostNotification = requestPostNotifications,
                                     onTriggerLineTestBurst = {
@@ -732,6 +735,26 @@ fun LinePreviewRoot(
                                     onClearAllHistory = {
                                         viewModel.clearAllHistory()
                                         scope.launch { snackbarHostState.showSnackbar("已清除全部本機紀錄") }
+                                    },
+                                )
+                            }
+
+                            composable(ROUTE_CHAT_CONTROLS) {
+                                ChatControlsScreen(
+                                    uiState = uiState,
+                                    onOpenLeftMenu = openLeftDrawer,
+                                    onToggleChatEnhanced = { control, enabled ->
+                                        viewModel.setConversationEnhancedEnabled(
+                                            conversationKey = control.conversationKey,
+                                            senderName = control.senderName,
+                                            source = control.source,
+                                            isGroupChat = control.isGroupChat,
+                                            enabled = enabled,
+                                        )
+                                    },
+                                    onDeleteConversation = { key ->
+                                        viewModel.deleteConversation(key)
+                                        scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
                                     },
                                 )
                             }
@@ -979,6 +1002,21 @@ private fun LeftAppDrawerContent(
                 modifier = Modifier
                     .padding(NavigationDrawerItemDefaults.ItemPadding)
                     .testTag("nav_bubble_tab"),
+            )
+
+            NavigationDrawerItem(
+                selected = selectedRoute == ROUTE_CHAT_CONTROLS,
+                onClick = { onSelectRoute(ROUTE_CHAT_CONTROLS) },
+                icon = {
+                    Icon(
+                        imageVector = if (selectedRoute == ROUTE_CHAT_CONTROLS) Icons.Rounded.NotificationsPaused else Icons.Outlined.NotificationsPaused,
+                        contentDescription = stringResource(R.string.nav_chat_controls),
+                    )
+                },
+                label = { Text(stringResource(R.string.nav_chat_controls)) },
+                modifier = Modifier
+                    .padding(NavigationDrawerItemDefaults.ItemPadding)
+                    .testTag("nav_chat_controls_tab"),
             )
 
             NavigationDrawerItem(
