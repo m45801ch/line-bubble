@@ -67,7 +67,8 @@ ChatControlsScreen(
 1. 頂部列：`ThreeDotsMenuButton`＋標題「個別聊天控制」＋`HelpIconButton`。
 2. 摘要列：「個人聯絡人 N 位」。
 3. 控制列表：只取 `uiState.chatControls.filter { !it.isGroupChat }`。
-   - 每列：來源色點、聯絡人名稱、`LINE / LINE WORKS · 個人`、刪除按鈕、增強通知開關。
+   - 每列：`SenderAvatar` 個人頭像（40dp）、聯絡人名稱、`LINE / LINE WORKS · 個人`、刪除按鈕、增強通知開關。
+   - 頭像來源：`uiState.avatarBitmaps[control.conversationKey]`；缺圖時由 `SenderAvatar` 顯示名稱首字與來源色點。
    - 列與列之間使用 `HorizontalDivider`。
 4. 空狀態：沿用「目前沒有個人訊息紀錄，收到或測試個人訊息後即可在此個別控制。」
 5. 刪除確認對話框：沿用目前文案與行為。
@@ -114,6 +115,7 @@ ChatControlsScreen(
 ## 資料流
 
 - 資料來源不變：`MainViewModel.uiState.chatControls`。
+- 頭像來源不變：`MainViewModel.uiState.avatarBitmaps`，以個人聊天室的 `conversationKey` 取得；不新增頭像抽取邏輯。
 - 開關：`onToggleChatEnhanced` → `viewModel.setConversationEnhancedEnabled(...)`。
 - 刪除：`onDeleteConversation` → `viewModel.deleteConversation(key)`，並顯示 Snackbar。
 - 不需要新增資料庫欄位或 Migration。
@@ -135,12 +137,13 @@ ChatControlsScreen(
 手動驗證：
 
 1. 手機版抽屜可見「個別聊天控制」，點擊進入獨立頁。
-2. 個人聯絡人開關可切換，離開再進入仍保持狀態。
-3. 刪除確認後，該聯絡人從列表消失。
-4. 沒有個人聯絡人時顯示空狀態。
-5. 設定頁不再出現「個別聊天控制」。
-6. 360dp 寬度下「測試 LINE」與「測試 WORKS」皆為單行且等高。
-7. 平板寬版可從抽屜切換到新頁，返回鍵回到收件匣。
+2. 個人聯絡人列可見個人頭像；有頭像時顯示照片，無頭像時顯示名稱首字。
+3. 個人聯絡人開關可切換，離開再進入仍保持狀態。
+4. 刪除確認後，該聯絡人從列表消失。
+5. 沒有個人聯絡人時顯示空狀態。
+6. 設定頁不再出現「個別聊天控制」。
+7. 360dp 寬度下「測試 LINE」與「測試 WORKS」皆為單行且等高。
+8. 平板寬版可從抽屜切換到新頁，返回鍵回到收件匣。
 
 ## 影響檔案
 
