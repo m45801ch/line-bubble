@@ -1,0 +1,153 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("/fonts/plus_jakarta_sans.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains_mono.ttf") format("truetype");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --bg-canvas: #f5f7fa;
+  --bg-surface: #ffffff;
+  --bg-surface-variant: #eef2f7;
+  --border-outline: #cbd5e1;
+  --border-outline-variant: #e2e8f0;
+  --text-on-surface: #0f172a;
+  --text-on-surface-variant: #475569;
+
+  --primary: #059e44;
+  --on-primary: #ffffff;
+  --primary-container: #e7f9ee;
+  --on-primary-container: #044d22;
+
+  --secondary: #1677ff;
+  --on-secondary: #ffffff;
+  --secondary-container: #e8f2ff;
+  --on-secondary-container: #0a3678;
+
+  --error: #dc2626;
+  --on-error: #ffffff;
+  --error-container: #fee2e2;
+  --on-error-container: #7f1d1d;
+
+  --line-accent: #06c755;
+  --line-container: #e7f9ee;
+  --on-line-container: #044d22;
+  --line-unread-badge-red: #ef4444;
+
+  --works-accent: #1677ff;
+  --works-container: #e8f2ff;
+  --on-works-container: #0a3678;
+
+  --warning-container: #fef3c7;
+  --on-warning-container: #92400e;
+
+  --unread-card: #fff5eb;
+  --unread-message: #ffe7d1;
+  --unread-border: #fdba74;
+  --unread-accent: #d9531e;
+  --on-unread-container: #7c2d12;
+
+  /* Group Chat Distinct Tokens (Violet / Indigo) */
+  --group-accent: #6d28d9;
+  --group-container: #f3eeff;
+  --group-border: #c4b5fd;
+  --on-group-container: #4c1d95;
+
+  /* LINE-style Chatroom Canvas & Speech Bubble Tokens */
+  --chat-canvas-personal: #e7dfcf;
+  --chat-canvas-group: #ebe5fa;
+  --chat-bubble-incoming: #ffffff;
+  --chat-bubble-on-incoming: #111827;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-canvas: #0b111a;
+    --bg-surface: #131c28;
+    --bg-surface-variant: #1b2636;
+    --border-outline: #334155;
+    --border-outline-variant: #1e293b;
+    --text-on-surface: #f1f5f9;
+    --text-on-surface-variant: #94a3b8;
+
+    --primary: #06c755;
+    --on-primary: #022610;
+    --primary-container: #0d331e;
+    --on-primary-container: #9df4bd;
+
+    --secondary: #4b95ff;
+    --on-secondary: #041d42;
+    --secondary-container: #102a4d;
+    --on-secondary-container: #c8e0ff;
+
+    --error: #f87171;
+    --on-error: #3f0606;
+    --error-container: #450a0a;
+    --on-error-container: #fecaca;
+
+    --line-accent: #06c755;
+    --line-container: #0d331e;
+    --on-line-container: #9df4bd;
+    --line-unread-badge-red: #ef4444;
+
+    --works-accent: #4b95ff;
+    --works-container: #102a4d;
+    --on-works-container: #c8e0ff;
+
+    --warning-container: #3a2807;
+    --on-warning-container: #fcd34d;
+
+    --unread-card: #281b12;
+    --unread-message: #3a2517;
+    --unread-border: #9a3412;
+    --unread-accent: #fb923c;
+    --on-unread-container: #fed7aa;
+
+    /* Group Chat Distinct Tokens (Violet / Indigo) */
+    --group-accent: #a78bfa;
+    --group-container: #1f1636;
+    --group-border: #5b21b6;
+    --on-group-container: #ede9fe;
+
+    /* LINE-style Chatroom Canvas & Speech Bubble Tokens */
+    --chat-canvas-personal: #0e1520;
+    --chat-canvas-group: #171129;
+    --chat-bubble-incoming: #1d2838;
+    --chat-bubble-on-incoming: #f1f5f9;
+  }
+}
+
+body {
+  margin: 0;
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--text-on-surface);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-tabular {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
