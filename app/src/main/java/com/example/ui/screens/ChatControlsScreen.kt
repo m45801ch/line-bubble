@@ -39,6 +39,7 @@ import com.example.data.AvatarStore
 import com.example.data.ChatControlEntity
 import com.example.data.MessageRepository
 import com.example.ui.MainUiState
+import com.example.ui.components.CompactSwitch
 import com.example.ui.components.HelpIconButton
 import com.example.ui.components.SenderAvatar
 import com.example.ui.components.SettingsCard
@@ -228,10 +229,11 @@ private fun ChatControlRow(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            Switch(
+            // 使用縮小版開關，讓清單列更精簡
+            CompactSwitch(
                 checked = control.enhancedNotificationEnabled,
                 onCheckedChange = onToggle,
-                modifier = Modifier.testTag("chat_control_switch_$index"),
+                testTag = "chat_control_switch_$index",
             )
         }
     }

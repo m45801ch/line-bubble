@@ -1181,7 +1181,7 @@ private fun LeftAppDrawerContent(
                 )
                 HelpIconButton(
                     title = "操作小技巧",
-                    description = "長按任一聊天室卡片可快速開啟 LINE、切換該聊天室的增強通知或刪除本機歷史紀錄。",
+                    description = "• 長按任一聊天室卡片可快速開啟 LINE、切換該聊天室的增強通知或刪除本機歷史紀錄。\n• 長按懸浮小氣泡約 1 秒（震動解鎖後），即可拖曳移動氣泡的位置，放開後會自動記住最後停放的位置。",
                     testTag = "help_drawer_tips",
                 )
             }

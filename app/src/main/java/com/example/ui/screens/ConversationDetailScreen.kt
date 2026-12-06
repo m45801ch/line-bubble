@@ -83,6 +83,7 @@ import com.example.data.AvatarStore
 import com.example.data.MessageRecord
 import com.example.data.MessageRepository
 import com.example.ui.components.AttachmentViewerDialog
+import com.example.ui.components.CompactSwitch
 import com.example.ui.components.DirectReplyBar
 import com.example.ui.components.MessageAttachmentBubble
 import com.example.ui.components.MessageLinkText
@@ -375,10 +376,11 @@ fun ConversationDetailScreen(
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                 color = if (isGroup) brand.detailHeaderSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Switch(
+                            // 使用縮小版開關，避免佔用過多頂欄空間
+                            CompactSwitch(
                                 checked = enhancedNotificationEnabled,
                                 onCheckedChange = onToggleEnhancedNotification,
-                                modifier = Modifier.testTag("detail_enhanced_toggle"),
+                                testTag = "detail_enhanced_toggle",
                             )
                         }
 

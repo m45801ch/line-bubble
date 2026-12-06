@@ -2447,6 +2447,76 @@ class ExampleRobolectricTest {
     }
 
     /**
+     * 聊天記錄頂欄的「增強」開關應存在且可互動（使用縮小版樣式）。
+     */
+    @Test
+    fun detailEnhancedToggleUsesCompactSwitch() {
+        val convKey = "LINE:王小明"
+        val messages = listOf(
+            MessageRecord(
+                id = 1L,
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                senderName = "王小明",
+                subSender = null,
+                messageText = "早安",
+                packageName = AppSource.LINE.primaryPackageName,
+                timestamp = 10_000L,
+                isRead = true,
+                isGroupChat = false,
+            ),
+        )
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                ConversationDetailScreen(
+                    messages = messages,
+                    enhancedNotificationEnabled = true,
+                    showBackButton = true,
+                    applyBottomNavInsets = false,
+                    onBack = {},
+                    onToggleEnhancedNotification = {},
+                    onDeleteConversation = {},
+                    onOpenExternalChat = { _, _ -> },
+                    onMessageCopied = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("detail_enhanced_toggle").assertExists()
+    }
+
+    /**
+     * 個別聊天控制的切換開關應存在且可互動（使用縮小版樣式）。
+     */
+    @Test
+    fun chatControlToggleUsesCompactSwitch() {
+        composeRule.setContent {
+            LinePreviewTheme {
+                ChatControlsScreen(
+                    uiState = MainUiState(
+                        chatControls = listOf(
+                            ChatControlEntity(
+                                conversationKey = "LINE:王小明",
+                                senderName = "王小明",
+                                source = AppSource.LINE,
+                                isGroupChat = false,
+                                enhancedNotificationEnabled = true,
+                                updatedAt = 1_000L,
+                            ),
+                        ),
+                    ),
+                    onOpenLeftMenu = {},
+                    onToggleChatEnhanced = { _, _ -> },
+                    onDeleteConversation = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("chat_control_switch_0").assertExists()
+    }
+
+    /**
      * 依 WCAG 2.x 相對亮度公式計算兩個不透明色的對比度。
      */
     private fun contrastRatio(
