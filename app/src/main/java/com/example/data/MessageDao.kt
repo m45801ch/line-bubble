@@ -28,6 +28,50 @@ interface MessageDao {
     @Query("SELECT COUNT(*) FROM message_records WHERE conversationKey = :conversationKey AND isRead = 0")
     suspend fun getUnreadCountForConversation(conversationKey: String): Int
 
+    @Query("SELECT attachmentPath FROM message_records WHERE conversationKey = :conversationKey AND attachmentPath IS NOT NULL")
+    suspend fun getAttachmentPathsForConversation(conversationKey: String): List<String>
+
+    @Query("SELECT attachmentPath FROM message_records WHERE timestamp < :cutoffTimestamp AND attachmentPath IS NOT NULL")
+    suspend fun getAttachmentPathsOlderThan(cutoffTimestamp: Long): List<String>
+
+    @Query(
+        """
+        SELECT attachmentPath FROM message_records
+        WHERE attachmentPath IS NOT NULL
+          AND id NOT IN (
+              SELECT id FROM message_records
+              ORDER BY timestamp DESC, id DESC
+              LIMIT :maxCount
+          )
+        """,
+    )
+    suspend fun getAttachmentPathsBeyondLimit(maxCount: Int): List<String>
+
+    @Query("SELECT attachmentPath FROM message_records WHERE attachmentPath IS NOT NULL")
+    suspend fun getAllAttachmentPaths(): List<String>
+
+    @Query(
+        """
+        UPDATE message_records
+        SET attachmentPath = :path,
+            attachmentHash = :hash,
+            attachmentMimeType = :mimeType,
+            attachmentKind = :kind,
+            attachmentWidth = :width,
+            attachmentHeight = :height
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateAttachment(
+        id: Long,
+        path: String,
+        hash: String,
+        mimeType: String,
+        kind: String,
+        width: Int,
+        height: Int,
+    )
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(records: List<MessageRecord>)
 
@@ -47,10 +91,12 @@ interface MessageDao {
     suspend fun insertAndTrim(
         records: List<MessageRecord>,
         maxCount: Int = MAX_RETAINED_MESSAGES,
-    ) {
-        if (records.isEmpty()) return
+    ): List<String> {
+        if (records.isEmpty()) return emptyList()
         insertAll(records)
+        val removedPaths = getAttachmentPathsBeyondLimit(maxCount)
         trimToMaxCount(maxCount)
+        return removedPaths
     }
 
     @Query("SELECT id FROM message_records WHERE isRead = 0")

@@ -62,7 +62,7 @@ class AttachmentStore(
             kind = kind,
             width = scaled.width,
             height = scaled.height,
-            hash = sha256(bytes),
+            hash = contentHash(scaled),
             fallbackText = if (kind == AttachmentKind.STICKER) "貼圖" else "照片",
         )
     }
@@ -167,6 +167,19 @@ class AttachmentStore(
         MessageDigest.getInstance("SHA-256")
             .digest(bytes)
             .joinToString("") { "%02x".format(it) }
+
+    /**
+     * Hash of the scaled pixel content, so two different pictures never share a hash
+     * even when their encoded bytes differ only by container metadata.
+     */
+    private fun contentHash(bitmap: Bitmap): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        val buffer = java.nio.ByteBuffer.allocate(pixels.size * 4)
+        pixels.forEach { buffer.putInt(it) }
+        return digest.digest(buffer.array()).joinToString("") { "%02x".format(it) }
+    }
 
     companion object {
         private const val MAX_BYTES = 4 * 1024 * 1024

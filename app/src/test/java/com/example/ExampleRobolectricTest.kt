@@ -55,6 +55,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -1576,6 +1577,133 @@ class ExampleRobolectricTest {
         assertEquals("照片", payload.messageText)
         assertNotNull(payload.attachment?.bitmap)
         assertEquals(AttachmentKind.PHOTO, payload.attachment?.kind)
+    }
+
+    @Test
+    fun repositorySavesAttachmentAndDeletesFileWithConversation() = runTest {
+        val dir = File(context.cacheDir, "attachment-repo-${System.nanoTime()}")
+        val store = AttachmentStore(context, dir)
+        val repo = MessageRepository(
+            messageDao = db.messageDao(),
+            chatControlDao = db.chatControlDao(),
+            pendingIntentStore = PendingIntentStore(),
+            attachmentStore = store,
+        )
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "附件測試")
+        val bitmap = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888)
+        val payload = IncomingMessagePayload(
+            source = AppSource.LINE,
+            senderName = "附件測試",
+            messageText = "照片",
+            packageName = AppSource.LINE.primaryPackageName,
+            timestamp = 1_000L,
+            attachment = IncomingAttachment(bitmap = bitmap, mimeType = "image/jpeg"),
+        )
+
+        repo.recordIncomingBatch(key, listOf(payload))
+        val stored = repo.observeConversationMessages(key).first().single()
+        assertNotNull(stored.attachmentPath)
+        val file = File(dir, stored.attachmentPath!!)
+        assertTrue(file.exists())
+
+        repo.deleteConversation(key)
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun repositoryKeepsDifferentPicturesWithSameCaptionSeparate() = runTest {
+        val dir = File(context.cacheDir, "attachment-dedupe-${System.nanoTime()}")
+        val store = AttachmentStore(context, dir)
+        val repo = MessageRepository(
+            messageDao = db.messageDao(),
+            chatControlDao = db.chatControlDao(),
+            pendingIntentStore = PendingIntentStore(),
+            attachmentStore = store,
+        )
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "附件去重")
+        val red = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.RED)
+        }
+        val blue = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.BLUE)
+        }
+
+        repo.recordIncomingBatch(
+            key,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "附件去重",
+                    messageText = "照片",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = 1_000L,
+                    attachment = IncomingAttachment(bitmap = red, mimeType = "image/jpeg"),
+                ),
+            ),
+        )
+        repo.recordIncomingBatch(
+            key,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "附件去重",
+                    messageText = "照片",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = 5_000L,
+                    attachment = IncomingAttachment(bitmap = blue, mimeType = "image/jpeg"),
+                ),
+            ),
+        )
+
+        val stored = repo.observeConversationMessages(key).first()
+        assertEquals(2, stored.size)
+        assertEquals(2, stored.mapNotNull { it.attachmentPath }.distinct().size)
+    }
+
+    @Test
+    fun repositoryUpgradesExistingMessageWhenPictureArrivesLater() = runTest {
+        val dir = File(context.cacheDir, "attachment-upgrade-${System.nanoTime()}")
+        val store = AttachmentStore(context, dir)
+        val repo = MessageRepository(
+            messageDao = db.messageDao(),
+            chatControlDao = db.chatControlDao(),
+            pendingIntentStore = PendingIntentStore(),
+            attachmentStore = store,
+        )
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "附件補圖")
+        repo.recordIncomingBatch(
+            key,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "附件補圖",
+                    messageText = "照片",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = 1_000L,
+                ),
+            ),
+        )
+        assertNull(repo.observeConversationMessages(key).first().single().attachmentPath)
+
+        val bitmap = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888)
+        repo.recordIncomingBatch(
+            key,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "附件補圖",
+                    messageText = "照片",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = 2_000L,
+                    attachment = IncomingAttachment(bitmap = bitmap, mimeType = "image/jpeg"),
+                ),
+            ),
+        )
+
+        val stored = repo.observeConversationMessages(key).first()
+        assertEquals(1, stored.size)
+        assertNotNull(stored.single().attachmentPath)
+        assertTrue(File(dir, stored.single().attachmentPath!!).exists())
     }
 }
 

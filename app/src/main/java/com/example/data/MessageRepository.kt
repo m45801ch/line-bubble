@@ -36,6 +36,7 @@ class MessageRepository(
     private val messageDao: MessageDao,
     private val chatControlDao: ChatControlDao,
     private val pendingIntentStore: PendingIntentStore,
+    private val attachmentStore: AttachmentStore? = null,
 ) {
     private val recordMutex = Mutex()
 
@@ -154,52 +155,91 @@ class MessageRepository(
 
             val toInsert = mutableListOf<MessageRecord>()
             for (payload in payloads) {
-                val cleanText = payload.messageText.trim()
+                val prepared = payload.attachment?.let { attachmentStore?.prepare(it) }
+                val cleanText = payload.messageText.trim().ifEmpty { prepared?.fallbackText.orEmpty() }
                 if (cleanText.isEmpty()) continue
                 val cleanSub = payload.subSender?.trim()?.takeIf { it.isNotEmpty() }
+                val timeWindow = if (payload.fromMultiLineStyle) 10 * 60 * 1000L else 4_000L
 
-                val isDuplicate = existingRecent.any { existing ->
-                    val sameContent = existing.messageText == cleanText && existing.subSender == cleanSub
-                    if (!sameContent) {
-                        false
-                    } else if (payload.fromMultiLineStyle) {
-                        kotlin.math.abs(payload.timestamp - existing.timestamp) <= 10 * 60 * 1000L
-                    } else {
-                        kotlin.math.abs(payload.timestamp - existing.timestamp) <= 4_000L
-                    }
-                } || toInsert.any { pending ->
-                    pending.messageText == cleanText &&
-                        pending.subSender == cleanSub &&
-                        kotlin.math.abs(payload.timestamp - pending.timestamp) <= 1_000L
+                val sameTextExisting = existingRecent.firstOrNull { existing ->
+                    existing.messageText == cleanText &&
+                        existing.subSender == cleanSub &&
+                        kotlin.math.abs(payload.timestamp - existing.timestamp) <= timeWindow
                 }
 
-                if (!isDuplicate) {
+                if (sameTextExisting != null) {
+                    when {
+                        prepared == null -> Unit
+                        sameTextExisting.attachmentHash == null -> {
+                            // The same message later arrived with its picture; upgrade the stored record.
+                            val path = attachmentStore?.write(prepared)
+                            if (path != null) {
+                                messageDao.updateAttachment(
+                                    id = sameTextExisting.id,
+                                    path = path,
+                                    hash = prepared.hash,
+                                    mimeType = prepared.mimeType,
+                                    kind = prepared.kind.name,
+                                    width = prepared.width,
+                                    height = prepared.height,
+                                )
+                            }
+                        }
+                        sameTextExisting.attachmentHash == prepared.hash -> Unit
+                        // Different picture with identical caption: keep them as separate messages.
+                        else -> toInsert.add(
+                            buildRecord(
+                                conversationKey = conversationKey,
+                                payload = payload,
+                                cleanText = cleanText,
+                                cleanSub = cleanSub,
+                                prepared = prepared,
+                            ),
+                        )
+                    }
+                    continue
+                }
+
+                val isDuplicateInBatch = toInsert.any { pending ->
+                    pending.messageText == cleanText &&
+                        pending.subSender == cleanSub &&
+                        kotlin.math.abs(payload.timestamp - pending.timestamp) <= 1_000L &&
+                        (prepared == null || pending.attachmentHash == prepared.hash)
+                }
+
+                if (!isDuplicateInBatch) {
                     toInsert.add(
-                        MessageRecord(
+                        buildRecord(
                             conversationKey = conversationKey,
-                            source = payload.source,
-                            senderName = payload.senderName.trim(),
-                            subSender = cleanSub,
-                            messageText = cleanText,
-                            packageName = payload.packageName,
-                            timestamp = payload.timestamp,
-                            isRead = false,
-                            isGroupChat = payload.isGroupChat || cleanSub != null,
+                            payload = payload,
+                            cleanText = cleanText,
+                            cleanSub = cleanSub,
+                            prepared = prepared,
                         ),
                     )
                 }
             }
 
             if (toInsert.isNotEmpty()) {
-                messageDao.insertAndTrim(toInsert, MessageDao.MAX_RETAINED_MESSAGES)
-                val latest = toInsert.last()
+                val writtenPaths = mutableListOf<String>()
+                val records = toInsert.map { record ->
+                    if (record.attachmentPath == null) {
+                        record
+                    } else {
+                        writtenPaths += record.attachmentPath
+                        record
+                    }
+                }
+                val removedPaths = messageDao.insertAndTrim(records, MessageDao.MAX_RETAINED_MESSAGES)
+                attachmentStore?.deleteAll(removedPaths)
+                val latest = records.last()
                 val existingControl = chatControlDao.getControl(conversationKey)
                 chatControlDao.upsert(
                     ChatControlEntity(
                         conversationKey = conversationKey,
                         senderName = latest.senderName,
                         source = latest.source,
-                        isGroupChat = (existingControl?.isGroupChat == true) || toInsert.any { it.isGroupChat },
+                        isGroupChat = (existingControl?.isGroupChat == true) || records.any { it.isGroupChat },
                         enhancedNotificationEnabled = existingControl?.enhancedNotificationEnabled ?: true,
                         updatedAt = latest.timestamp,
                     ),
@@ -207,6 +247,33 @@ class MessageRepository(
             }
             toInsert
         }
+    }
+
+    private suspend fun buildRecord(
+        conversationKey: String,
+        payload: IncomingMessagePayload,
+        cleanText: String,
+        cleanSub: String?,
+        prepared: PreparedAttachment?,
+    ): MessageRecord {
+        val path = prepared?.let { attachmentStore?.write(it) }
+        return MessageRecord(
+            conversationKey = conversationKey,
+            source = payload.source,
+            senderName = payload.senderName.trim(),
+            subSender = cleanSub,
+            messageText = cleanText,
+            packageName = payload.packageName,
+            timestamp = payload.timestamp,
+            isRead = false,
+            isGroupChat = payload.isGroupChat || cleanSub != null,
+            attachmentPath = path,
+            attachmentHash = prepared?.hash,
+            attachmentMimeType = prepared?.mimeType,
+            attachmentKind = prepared?.kind,
+            attachmentWidth = prepared?.width ?: 0,
+            attachmentHeight = prepared?.height ?: 0,
+        )
     }
 
     suspend fun getAllUnreadMessageIds(): List<Long> = messageDao.getAllUnreadMessageIds()
@@ -220,9 +287,11 @@ class MessageRepository(
     }
 
     suspend fun deleteConversation(conversationKey: String) {
+        val paths = messageDao.getAttachmentPathsForConversation(conversationKey)
         messageDao.deleteConversation(conversationKey)
         chatControlDao.deleteByKey(conversationKey)
         pendingIntentStore.remove(conversationKey)
+        attachmentStore?.deleteAll(paths)
     }
 
     suspend fun purgeExpiredMessages(
@@ -231,13 +300,24 @@ class MessageRepository(
     ): Int {
         if (retentionHours <= 0) return 0
         val cutoff = nowMillis - retentionHours * 3_600_000L
-        return messageDao.deleteOlderThan(cutoff)
+        val paths = messageDao.getAttachmentPathsOlderThan(cutoff)
+        val deleted = messageDao.deleteOlderThan(cutoff)
+        attachmentStore?.deleteAll(paths)
+        return deleted
     }
 
     suspend fun clearAllHistory() {
         messageDao.deleteAll()
         chatControlDao.deleteAll()
         pendingIntentStore.clear()
+        attachmentStore?.clear()
+    }
+
+    suspend fun getAllAttachmentPaths(): List<String> = messageDao.getAllAttachmentPaths()
+
+    suspend fun pruneOrphanAttachments() {
+        val store = attachmentStore ?: return
+        store.pruneOrphans(messageDao.getAllAttachmentPaths().toSet())
     }
 
     companion object {
