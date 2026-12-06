@@ -14,7 +14,9 @@ import com.example.data.ConversationSummary
 import com.example.data.MessageRecord
 import com.example.data.MessageRepository
 import com.example.data.ReplaceSoundMode
+import com.example.data.ReplyAction
 import com.example.data.SwipeDirection
+import com.example.data.ThemeMode
 import com.example.data.UserPreferences
 import com.example.service.ActiveBubbleState
 import com.example.service.ConversationLauncher
@@ -80,6 +82,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val inAppBubbles: StateFlow<List<ActiveBubbleState>> = bubbleController.inAppBubbles
     val bubbleFeedback: StateFlow<String?> = bubbleController.lastBubbleFeedback
+
+    /**
+     * 取得某個對話目前的「直接回覆」動作；若來源 App 的通知沒有內嵌回覆框則回傳 null。
+     */
+    fun replyActionFor(conversationKey: String): ReplyAction? =
+        app.replyActionStore.get(conversationKey)
+
+    /**
+     * 直接回覆訊息。
+     *
+     * 透過來源 App 通知內嵌的回覆 PendingIntent 送出文字，
+     * 使用者不必切回 LINE / LINE WORKS 即可回覆。
+     */
+    fun sendDirectReply(conversationKey: String, text: String): Boolean {
+        val action = app.replyActionStore.get(conversationKey) ?: return false
+        val sent = action.sendReply(text)
+        if (sent) {
+            // 回覆後將該對話的未讀訊息標記為已讀，並更新預覽通知。
+            viewModelScope.launch {
+                messageRepository.markConversationRead(conversationKey)
+                previewNotificationManager.cancelConversationPreview(conversationKey)
+            }
+        }
+        return sent
+    }
 
     init {
         purgeExpiredMessagesFromPrefs()
@@ -285,6 +312,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { preferencesRepository.setThemeMode(mode) }
+    }
+
+    /**
+     * 標記首次安裝導覽已完成，之後不再自動顯示。
+     */
+    fun completeOnboarding() {
+        viewModelScope.launch { preferencesRepository.setOnboardingCompleted(true) }
+    }
+
     fun purgeExpiredNow() {
         purgeExpiredMessagesFromPrefs()
     }
@@ -326,7 +364,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setKeepOriginalNotification(keep: Boolean) {
-        viewModelScope.launch { preferencesRepository.setKeepOriginalNotification(keep) }
+        viewModelScope.launch {
+            preferencesRepository.setKeepOriginalNotification(keep)
+            // 關閉「保留原始通知」時，若已啟用「替換」，需立即清除通知列中
+            // 殘留的 LINE / LINE WORKS 原版通知，否則使用者仍會看到原版通知。
+            val prefs = preferencesRepository.preferencesFlow.first()
+            MessageNotificationListenerService.applyOriginalNotificationPolicy(
+                keepOriginal = prefs.keepOriginalNotification,
+                replaceOriginal = prefs.replaceOriginalNotification,
+            )
+        }
     }
 
     fun setReplaceOriginalNotification(replace: Boolean) {
@@ -335,6 +382,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (replace) {
                 preferencesRepository.setShowStackedNotificationEnabled(true)
             }
+            // 啟用「替換原始通知」時，立即移除通知列中殘留的原版通知。
+            val prefs = preferencesRepository.preferencesFlow.first()
+            MessageNotificationListenerService.applyOriginalNotificationPolicy(
+                keepOriginal = prefs.keepOriginalNotification,
+                replaceOriginal = prefs.replaceOriginalNotification,
+            )
         }
     }
 
@@ -491,6 +544,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun handleInAppBubbleTap(state: ActiveBubbleState) {
         bubbleController.handleInAppTap(state)
+    }
+
+    /**
+     * 點擊氣泡的訊息框文字 → 進入該 App 的訊息記錄介面。
+     */
+    fun handleInAppBubbleMessageTextTap(state: ActiveBubbleState) {
+        bubbleController.handleInAppMessageTextTap(state)
     }
 
     fun dismissInAppBubble(conversationKey: String) {

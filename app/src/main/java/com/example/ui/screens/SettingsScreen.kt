@@ -25,9 +25,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -44,6 +47,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import com.example.data.AppSource
 import com.example.data.ChatControlEntity
 import com.example.data.ReplaceSoundMode
+import com.example.data.ThemeMode
 import com.example.service.PreviewNotificationManager
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -70,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -81,6 +86,7 @@ import com.example.R
 import com.example.ui.MainUiState
 import com.example.ui.components.HelpIconButton
 import com.example.ui.components.SettingsCard
+import com.example.ui.components.SettingsDropdown
 import com.example.ui.components.ThreeDotsMenuButton
 import com.example.ui.theme.LocalBrandColors
 import com.example.ui.theme.MonoCounterStyle
@@ -105,6 +111,7 @@ fun SettingsScreen(
     onPreviewCurrentSound: () -> Unit,
     onHistoryRetentionChange: (Int) -> Unit,
     onPurgeExpiredNow: () -> Unit,
+    onThemeModeChange: (ThemeMode) -> Unit,
     onRequestNotificationAccess: () -> Unit,
     onRequestPostNotification: () -> Unit,
     onTriggerLineTestBurst: () -> Unit,
@@ -529,44 +536,47 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val presetHours = listOf(0, 1, 6, 24, 72, 168)
-                    val isCustomSelected = uiState.preferences.historyRetentionHours !in presetHours
-                    presetHours.forEach { hours ->
-                        FilterChip(
-                            selected = uiState.preferences.historyRetentionHours == hours,
-                            onClick = { onHistoryRetentionChange(hours) },
-                            label = { Text(formatRetentionLabel(hours)) },
-                            modifier = Modifier.testTag("retention_chip_$hours"),
-                        )
-                    }
-                    FilterChip(
-                        selected = isCustomSelected,
-                        onClick = { showCustomRetentionDialog = true },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (isCustomSelected) Icons.Rounded.Edit else Icons.Rounded.Schedule,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                        label = {
-                            Text(
-                                if (isCustomSelected) {
-                                    "自訂：${formatRetentionLabel(uiState.preferences.historyRetentionHours)}"
-                                } else {
-                                    "自訂"
-                                },
-                            )
-                        },
-                        modifier = Modifier.testTag("retention_chip_custom"),
-                    )
+                // 保留時長改用下拉選單，避免一排 chip 佔用過多版面空間
+                val presetHours = listOf(0, 1, 6, 24, 72, 168)
+                val isCustomSelected = uiState.preferences.historyRetentionHours !in presetHours
+                val retentionOptions: List<RetentionOption> = buildList {
+                    presetHours.forEach { hours -> add(RetentionOption.Preset(hours)) }
+                    add(RetentionOption.Custom)
                 }
+                val selectedRetentionIndex = if (isCustomSelected) {
+                    retentionOptions.lastIndex
+                } else {
+                    presetHours.indexOf(uiState.preferences.historyRetentionHours).coerceAtLeast(0)
+                }
+
+                SettingsDropdown(
+                    options = retentionOptions,
+                    selectedIndex = selectedRetentionIndex,
+                    onSelect = { index ->
+                        when (val option = retentionOptions[index]) {
+                            is RetentionOption.Preset -> onHistoryRetentionChange(option.hours)
+                            is RetentionOption.Custom -> {
+                                if (isCustomSelected) {
+                                    // 已是自訂值時，再次點選則開啟編輯對話框
+                                    showCustomRetentionDialog = true
+                                } else {
+                                    showCustomRetentionDialog = true
+                                }
+                            }
+                        }
+                    },
+                    label = { option ->
+                        when (option) {
+                            is RetentionOption.Preset -> formatRetentionLabel(option.hours)
+                            is RetentionOption.Custom -> if (isCustomSelected) {
+                                "自訂：${formatRetentionLabel(uiState.preferences.historyRetentionHours)}"
+                            } else {
+                                "自訂…"
+                            }
+                        }
+                    },
+                    testTag = "retention_dropdown",
+                )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -609,7 +619,39 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Source & Notification Toggles
+        // 2. 外觀（主題模式）
+        item {
+            SettingsCard(
+                title = "外觀",
+                helpDescription = "選擇 App 的配色主題。\n• 跟隨系統：依照 Android 系統的深色模式設定自動切換。\n• 固定淺色：永遠使用淺色主題。\n• 固定深色：永遠使用深色主題。",
+            ) {
+                val themeOptions = ThemeMode.entries
+                val selectedThemeIndex = themeOptions
+                    .indexOf(uiState.preferences.themeMode)
+                    .coerceAtLeast(0)
+
+                // 主題模式改用下拉選單，較 chip 省版面且更容易看出目前選擇
+                SettingsDropdown(
+                    options = themeOptions,
+                    selectedIndex = selectedThemeIndex,
+                    onSelect = { index ->
+                        themeOptions.getOrNull(index)?.let(onThemeModeChange)
+                    },
+                    label = { themeModeLabel(it) },
+                    testTag = "theme_mode_dropdown",
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = themeModeDescription(uiState.preferences.themeMode),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        // 3. Source & Notification Toggles
         item {
             val isLineInstalled = uiState.permissionStatus.isLineInstalled
             val isWorksInstalled = uiState.permissionStatus.isLineWorksInstalled
@@ -742,6 +784,26 @@ fun SettingsScreen(
                     onCheckedChange = onToggleReplaceOriginalNotification,
                     testTag = "switch_replace_original_notif",
                 )
+                // 說明目前「保留／替換」的實際組合，讓使用者清楚知道切換是否已生效。
+                if (!uiState.preferences.replaceOriginalNotification &&
+                    !uiState.preferences.keepOriginalNotification
+                ) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        color = brand.warningContainer,
+                        contentColor = brand.onWarningContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("banner_replace_needs_keep_off"),
+                    ) {
+                        Text(
+                            text = "「保留」與「替換」都已關閉，目前只會顯示本 App 的預覽通知，原始通知也會一併移除。",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
                 if (uiState.preferences.keepOriginalNotification && uiState.preferences.replaceOriginalNotification) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Surface(
@@ -1275,9 +1337,41 @@ private fun CustomRetentionDialog(
 
 private const val MAX_RETENTION_HOURS = 8760
 
+/**
+ * 歷史訊息保留時長的下拉選單選項。
+ */
+internal sealed interface RetentionOption {
+    /** 預設選項（0 小時代表不限時）。 */
+    data class Preset(val hours: Int) : RetentionOption
+
+    /** 自訂時長（開啟對話框輸入）。 */
+    data object Custom : RetentionOption
+}
+
 internal fun formatRetentionLabel(hours: Int): String = when {
     hours <= 0 -> "不限時 (300則)"
     hours < 24 -> "$hours 小時"
     hours % 24 == 0 -> "${hours / 24} 天"
     else -> "${hours / 24} 天 ${hours % 24} 小時"
+}
+
+/** 主題模式在設定頁的顯示名稱。 */
+internal fun themeModeLabel(mode: ThemeMode): String = when (mode) {
+    ThemeMode.SYSTEM -> "跟隨系統"
+    ThemeMode.LIGHT -> "固定淺色"
+    ThemeMode.DARK -> "固定深色"
+}
+
+/** 主題模式在設定頁的說明文字。 */
+internal fun themeModeDescription(mode: ThemeMode): String = when (mode) {
+    ThemeMode.SYSTEM -> "目前跟隨 Android 系統的深色模式設定，系統切換時 App 也會跟著切換。"
+    ThemeMode.LIGHT -> "目前固定使用淺色主題，不受系統深色模式設定影響。"
+    ThemeMode.DARK -> "目前固定使用深色主題，不受系統深色模式設定影響。"
+}
+
+/** 主題模式在設定頁的圖示。 */
+internal fun themeModeIcon(mode: ThemeMode): ImageVector = when (mode) {
+    ThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+    ThemeMode.LIGHT -> Icons.Rounded.LightMode
+    ThemeMode.DARK -> Icons.Rounded.DarkMode
 }

@@ -230,6 +230,21 @@ class FloatingBubbleOverlayController(
         )
     }
 
+    /**
+     * 點擊氣泡中的訊息框文字 → 進入該 App 的訊息記錄介面。
+     */
+    fun handleInAppMessageTextTap(state: ActiveBubbleState) {
+        executeSwipeAction(
+            action = BubbleSwipeAction.OPEN_SOURCE_APP,
+            state = state,
+            isSystemOverlay = false,
+            onToggleMessage = {},
+            onDismiss = {
+                _inAppBubbles.value = _inAppBubbles.value.filterNot { it.conversationKey == state.conversationKey }
+            },
+        )
+    }
+
     private fun updateInAppBubbleList(
         conversationKey: String,
         baseState: ActiveBubbleState,
@@ -509,6 +524,16 @@ class FloatingBubbleOverlayController(
                         }
                         scheduleTimers(managed, activePrefs)
                     },
+                    onDismiss = { dismissSystemOverlay(conversationKey) },
+                )
+            },
+            onTapMessageText = {
+                // 點擊訊息框文字 → 預設進入該 App 的訊息記錄介面
+                executeSwipeAction(
+                    action = BubbleSwipeAction.OPEN_SOURCE_APP,
+                    state = managed.state,
+                    isSystemOverlay = true,
+                    onToggleMessage = {},
                     onDismiss = { dismissSystemOverlay(conversationKey) },
                 )
             },

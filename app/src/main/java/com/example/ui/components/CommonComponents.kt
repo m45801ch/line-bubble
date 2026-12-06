@@ -61,15 +61,16 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
+// 首字母底色：以綠色系為主，與 App 的綠色品牌調一致
 private val AvatarPalette = listOf(
-    Color(0xFF06C755),
-    Color(0xFF1677FF),
-    Color(0xFF0EA5E9),
-    Color(0xFF8B5CF6),
-    Color(0xFFEC4899),
-    Color(0xFFF59E0B),
-    Color(0xFF10B981),
-    Color(0xFF6366F1),
+    Color(0xFF0F766E),
+    Color(0xFF15803D),
+    Color(0xFF047857),
+    Color(0xFF0D9488),
+    Color(0xFF4D7C0F),
+    Color(0xFFB45309),
+    Color(0xFF0369A1),
+    Color(0xFF7C3AED),
 )
 
 @Composable

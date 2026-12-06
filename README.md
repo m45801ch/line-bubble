@@ -93,7 +93,7 @@
 
 ## 專案建置與版本資訊
 
-- **目前版本**：`V0.04`（`versionName = 0.04`、`versionCode = 4`，定義於 `version.properties`）
+- **目前版本**：`V0.042`（`versionName = 0.042`、`versionCode = 6`，定義於 `version.properties`）
 - **套件名稱（Application ID）**：`com.aistudio.linepreview.kxrqmw`
 - **最低／目標 SDK**：`minSdk = 24`、`targetSdk = 36`
 

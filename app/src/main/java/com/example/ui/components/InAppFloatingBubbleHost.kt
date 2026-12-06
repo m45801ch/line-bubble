@@ -97,6 +97,7 @@ fun InAppFloatingBubblesLayer(
     onEdgeUndock: (conversationKey: String) -> Unit,
     onSwipeAction: (ActiveBubbleState, SwipeDirection, BubbleSwipeAction) -> Unit,
     onTapBubble: (ActiveBubbleState) -> Unit,
+    onTapMessageText: (ActiveBubbleState) -> Unit,
     onAutoHidden: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -130,6 +131,9 @@ fun InAppFloatingBubblesLayer(
                 onTapBubble = {
                     onTapBubble(state)
                 },
+                onTapMessageText = {
+                    onTapMessageText(state)
+                },
                 onAutoHidden = {
                     onAutoHidden(state.conversationKey)
                 },
@@ -150,6 +154,7 @@ fun InteractiveFloatingBubble(
     onTapEdgeHandle: () -> Unit = {},
     onSwipeAction: (SwipeDirection, BubbleSwipeAction) -> Unit,
     onTapBubble: () -> Unit,
+    onTapMessageText: () -> Unit,
     onAutoHidden: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -621,6 +626,10 @@ fun InteractiveFloatingBubble(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
+                                // 點擊訊息框文字 → 進入該 App 的訊息記錄介面
+                                modifier = Modifier
+                                    .clickable(onClick = onTapMessageText)
+                                    .testTag("bubble_message_text"),
                             )
                         }
                     }

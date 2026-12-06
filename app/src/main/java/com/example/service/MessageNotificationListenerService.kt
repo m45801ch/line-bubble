@@ -39,10 +39,28 @@ class MessageNotificationListenerService : NotificationListenerService() {
     private val activeNotificationSignatures = ConcurrentHashMap<String, ActiveNotificationSignature>()
     private val groupShortcutBindings = ConcurrentHashMap<String, GroupShortcutBinding>()
 
+    override fun onCreate() {
+        super.onCreate()
+        // 保存 Application context，讓 companion 的靜態方法能在服務未連線時要求重新綁定。
+        appContextRef = WeakReference(applicationContext)
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         activeServiceRef = WeakReference(this)
+        appContextRef = WeakReference(applicationContext)
         scanActiveNotificationSounds()
+        // 服務重新綁定後，若目前是「替換原始通知」模式，
+        // 需清除通知列中殘留的原版通知，避免同時看到兩份。
+        val app = applicationContext as? LinePreviewApp
+        if (app != null) {
+            serviceScope.launch {
+                val prefs = app.preferencesRepository.preferencesFlow.first()
+                if (prefs.replaceOriginalNotification && !prefs.keepOriginalNotification) {
+                    AppSource.entries.forEach { cancelOriginalNotificationsForSource(it) }
+                }
+            }
+        }
     }
 
     override fun onListenerDisconnected() {
@@ -153,6 +171,13 @@ class MessageNotificationListenerService : NotificationListenerService() {
             val directChatIntent = sbn.notification.contentIntent
                 ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) sbn.notification.bubbleMetadata?.intent else null
             app.pendingIntentStore.put(conversationKey, directChatIntent)
+
+            // 擷取通知內嵌的「直接回覆」動作，讓預覽畫面可送出回覆而不必切回來源 App。
+            val replyAction = NotificationContentExtractor.extractReplyAction(
+                notification = sbn.notification,
+                sourcePackage = sbn.packageName,
+            )
+            app.replyActionStore.put(conversationKey, replyAction)
             val avatarBitmap = NotificationContentExtractor.extractConversationAvatarBitmap(
                 context = applicationContext,
                 notification = sbn.notification,
@@ -179,6 +204,20 @@ class MessageNotificationListenerService : NotificationListenerService() {
                         bmp,
                     )
                 }
+
+                // 清除「沒有個人頭像」的成員舊有的頭像資料。
+                // 舊版本曾把群組圖當成成員頭像儲存，若不清除，
+                // 使用者會看到群內每位成員都顯示同一張群組圖。
+                val membersWithoutPersonalAvatar = extracted.payloads
+                    .mapNotNull { it.subSender?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    .distinct()
+                    .filterNot { memberAvatars.containsKey(it) }
+                if (membersWithoutPersonalAvatar.isNotEmpty()) {
+                    app.avatarStore.removeMemberAvatars(
+                        conversationKey = conversationKey,
+                        memberNames = membersWithoutPersonalAvatar,
+                    )
+                }
             }
 
             val sigHash = extracted.payloads.joinToString("\u0001") {
@@ -191,10 +230,8 @@ class MessageNotificationListenerService : NotificationListenerService() {
             )
             val prevSig = activeNotificationSignatures.put(sbn.key, newSig)
             if (prevSig == newSig) {
-                if (prefs.replaceOriginalNotification &&
-                    !prefs.keepOriginalNotification &&
-                    app.previewNotificationManager.hasPostNotificationPermission()
-                ) {
+                // 重複通知（內容未變）：替換模式下仍須確保原版通知已被移除。
+                if (prefs.replaceOriginalNotification && !prefs.keepOriginalNotification) {
                     cancelOriginalAndOrphanSummary(sbn)
                 }
                 return@launch
@@ -217,7 +254,17 @@ class MessageNotificationListenerService : NotificationListenerService() {
                 )
 
                 val chatEnhancedEnabled = app.messageRepository.isEnhancedNotificationEnabled(conversationKey)
-                if (!chatEnhancedEnabled) return@launch
+                // 「替換原始通知」模式下，即使此對話關閉了增強通知，
+                // 仍須移除來源 App 的原版通知，否則使用者會同時看到兩份通知。
+                val shouldReplaceOriginal =
+                    prefs.replaceOriginalNotification && !prefs.keepOriginalNotification
+
+                if (!chatEnhancedEnabled) {
+                    if (shouldReplaceOriginal) {
+                        cancelOriginalAndOrphanSummary(sbn)
+                    }
+                    return@launch
+                }
 
                 if (inserted.isNotEmpty()) {
                     var stackedPosted = false
@@ -239,7 +286,9 @@ class MessageNotificationListenerService : NotificationListenerService() {
                         )
                     }
 
-                    if (prefs.replaceOriginalNotification && !prefs.keepOriginalNotification && stackedPosted) {
+                    // 替換模式下必須移除原版通知；預覽通知是否成功張貼都應取消，
+                    // 避免預覽失敗時反而同時留下兩份通知。
+                    if (shouldReplaceOriginal) {
                         cancelOriginalAndOrphanSummary(sbn)
                     }
 
@@ -249,6 +298,9 @@ class MessageNotificationListenerService : NotificationListenerService() {
                             preloadedPrefs = prefs.bubble,
                         )
                     }
+                } else if (shouldReplaceOriginal) {
+                    // 沒有新訊息時（例如重複通知），仍需確保原版通知已被移除。
+                    cancelOriginalAndOrphanSummary(sbn)
                 }
             } finally {
                 runCatching {
@@ -298,6 +350,41 @@ class MessageNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    /**
+     * 取消指定來源 App（LINE / LINE WORKS）目前留在通知列的所有原版通知。
+     *
+     * 使用者在設定頁切換「保留／替換 LINE 原始通知」後，原本已經顯示在通知列的
+     * 原版通知不會自動消失；必須主動清除，才能讓「替換」模式立即生效。
+     */
+    private fun cancelOriginalNotificationsForSource(source: AppSource) {
+        try {
+            val active = activeNotifications ?: return
+            val targetPackages = source.supportedPackageNames
+            active.filter { sbn ->
+                sbn.packageName in targetPackages &&
+                    (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0
+            }.forEach { sbn ->
+                runCatching { cancelNotification(sbn.key) }
+            }
+            // 群組摘要通知沒有子項目時也要一併移除，避免通知列留下空的群組卡片。
+            active.filter { sbn ->
+                sbn.packageName in targetPackages &&
+                    (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+            }.forEach { summary ->
+                val hasChildren = active.any { child ->
+                    child.packageName == summary.packageName &&
+                        child.groupKey == summary.groupKey &&
+                        child.key != summary.key &&
+                        (child.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0
+                }
+                if (!hasChildren) {
+                    runCatching { cancelNotification(summary.key) }
+                }
+            }
+        } catch (_: SecurityException) {
+        }
+    }
+
     override fun onDestroy() {
         if (activeServiceRef?.get() === this) {
             activeServiceRef = null
@@ -326,6 +413,10 @@ class MessageNotificationListenerService : NotificationListenerService() {
     companion object {
         @Volatile
         private var activeServiceRef: WeakReference<MessageNotificationListenerService>? = null
+
+        /** 供靜態方法取得 Application context（用於 requestRebind）。 */
+        @Volatile
+        private var appContextRef: WeakReference<Context>? = null
 
         fun refreshActiveNotificationSounds() {
             activeServiceRef?.get()?.scanActiveNotificationSounds()
@@ -367,6 +458,54 @@ class MessageNotificationListenerService : NotificationListenerService() {
             return flat.split(":").any { entry ->
                 ComponentName.unflattenFromString(entry) == target
             }
+        }
+
+        /**
+         * 要求系統重新綁定通知監聽服務。
+         *
+         * 當使用者切換「保留／替換原始通知」時，若服務尚未連線，
+         * 系統並不會主動啟動它，必須明確要求重新綁定，
+         * 才能在 onListenerConnected 時套用「替換」政策並移除殘留的原版通知。
+         */
+        private fun requestRebindIfPossible() {
+            val context = appContextRef?.get() ?: return
+            if (!isNotificationAccessGranted(context)) return
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+            runCatching {
+                requestRebind(ComponentName(context, MessageNotificationListenerService::class.java))
+            }
+        }
+
+        /**
+         * 立即移除指定來源 App 目前殘留在通知列的原版通知。
+         *
+         * 當使用者把「保留 LINE 原始通知」關閉並改用「替換 LINE 原始通知」時，
+         * 已經顯示在通知列的原版通知不會自己消失，必須主動取消，
+         * 否則使用者仍會同時看到原版與本 App 的預覽通知。
+         *
+         * 取消其他 App 的通知屬於 NotificationListenerService 的專有權限，
+         * 因此服務必須處於已連線狀態；若尚未連線，會先要求系統重新綁定。
+         */
+        fun cancelOriginalNotifications(source: AppSource) {
+            val service = activeServiceRef?.get()
+            if (service == null) {
+                // 服務尚未連線（例如 App 剛啟動、還沒收到任何通知），
+                // 先要求系統重新綁定，之後 onListenerConnected 會套用目前的政策。
+                requestRebindIfPossible()
+                return
+            }
+            service.cancelOriginalNotificationsForSource(source)
+        }
+
+        /**
+         * 依目前的「保留／替換」設定，決定是否需要清除來源 App 的原版通知。
+         */
+        fun applyOriginalNotificationPolicy(
+            keepOriginal: Boolean,
+            replaceOriginal: Boolean,
+        ) {
+            if (keepOriginal || !replaceOriginal) return
+            AppSource.entries.forEach { cancelOriginalNotifications(it) }
         }
     }
 }

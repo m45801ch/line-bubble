@@ -7,6 +7,7 @@ import com.example.data.AvatarStore
 import com.example.data.MessageRepository
 import com.example.data.PendingIntentStore
 import com.example.data.PreferencesRepository
+import com.example.data.ReplyActionStore
 import com.example.service.FloatingBubbleOverlayController
 import com.example.service.PreviewNotificationManager
 import com.example.service.TestMessageSimulator
@@ -16,6 +17,7 @@ import java.io.File
 class LinePreviewApp : Application() {
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
     val pendingIntentStore: PendingIntentStore by lazy { PendingIntentStore() }
+    val replyActionStore: ReplyActionStore by lazy { ReplyActionStore() }
     val avatarStore: AvatarStore by lazy { AvatarStore(File(filesDir, "avatars")) }
     val attachmentStore: AttachmentStore by lazy { AttachmentStore(this, File(filesDir, "attachments")) }
     val preferencesRepository: PreferencesRepository by lazy { PreferencesRepository(this) }

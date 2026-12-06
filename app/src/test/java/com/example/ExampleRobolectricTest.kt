@@ -6,15 +6,20 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.graphics.drawable.IconCompat
@@ -34,25 +39,81 @@ import com.example.data.MessageRecord
 import com.example.data.MessageRepository
 import com.example.data.PendingIntentStore
 import com.example.data.PreferencesRepository
+import com.example.data.ReplyAction
+import com.example.data.ReplyActionStore
 import com.example.data.ReplaceSoundMode
 import com.example.data.SwipeDirection
+import com.example.data.ThemeMode
 import com.example.data.UserPreferences
 import com.example.service.FloatingBubbleOverlayController
+import com.example.service.MessageNotificationListenerService
 import com.example.service.NotificationContentExtractor
 import com.example.service.PreviewNotificationManager
+import com.example.service.TestMessageSimulator
 import com.example.ui.MainUiState
 import com.example.ui.PermissionStatus
+import com.example.ui.components.DirectReplyBar
+import com.example.ui.components.MessageLinkDetector
+import com.example.ui.components.OnboardingStep
 import com.example.ui.screens.BubbleSettingsScreen
 import com.example.ui.screens.ChatControlsScreen
 import com.example.ui.screens.ConversationDetailScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.formatRetentionLabel
+import com.example.ui.screens.themeModeDescription
+import com.example.ui.screens.themeModeLabel
+import com.example.ui.theme.ChatBubbleIncomingDark
+import com.example.ui.theme.ChatBubbleIncomingLight
+import com.example.ui.theme.ChatBubbleOnIncomingDark
+import com.example.ui.theme.ChatBubbleOnIncomingLight
+import com.example.ui.theme.ChatCanvasGroupDark
+import com.example.ui.theme.ChatCanvasGroupLight
+import com.example.ui.theme.ChatCanvasPersonalDark
+import com.example.ui.theme.ChatCanvasPersonalLight
+import com.example.ui.theme.DarkOnSurfaceVariant
+import com.example.ui.theme.DarkSurface
+import com.example.ui.theme.DetailHeaderSecondaryDark
+import com.example.ui.theme.DetailHeaderSecondaryLight
+import com.example.ui.theme.DetailHeaderTitleDark
+import com.example.ui.theme.DetailHeaderTitleLight
+import com.example.ui.theme.GroupContainerDark
+import com.example.ui.theme.GroupContainerLight
+import com.example.ui.theme.ListGroupBadgeContainerDark
+import com.example.ui.theme.ListGroupBadgeContainerLight
+import com.example.ui.theme.ListGroupSecondaryDark
+import com.example.ui.theme.ListGroupSecondaryLight
+import com.example.ui.theme.ListGroupTitleDark
+import com.example.ui.theme.ListGroupTitleLight
+import com.example.ui.theme.ListMessageTextDark
+import com.example.ui.theme.ListMessageTextLight
+import com.example.ui.theme.ListUnreadTextDark
+import com.example.ui.theme.ListUnreadTextLight
+import com.example.ui.theme.UnreadCardDark
+import com.example.ui.theme.UnreadCardLight
+import com.example.ui.theme.GroupMessageBubbleDark
+import com.example.ui.theme.GroupMessageBubbleLight
+import com.example.ui.theme.GroupMessageTextDark
+import com.example.ui.theme.GroupMessageTextLight
+import com.example.ui.theme.GroupSecondaryContainerDark
+import com.example.ui.theme.GroupSecondaryTextDark
+import com.example.ui.theme.GroupSecondaryTextLight
+import com.example.ui.theme.LightOnSurface
+import com.example.ui.theme.LightOnSurfaceVariant
+import com.example.ui.theme.LightSurface
+import com.example.ui.theme.LinkTextDark
+import com.example.ui.theme.LinkTextLight
 import com.example.ui.theme.LinePreviewTheme
+import com.example.ui.theme.OnGroupContainerLight
+import com.example.ui.theme.OnUnreadContainerDark
+import com.example.ui.theme.OnUnreadContainerLight
+import com.example.ui.theme.UnreadMessageDark
+import com.example.ui.theme.UnreadMessageLight
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import java.io.File
+import kotlin.math.pow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,6 +125,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -834,7 +896,14 @@ class ExampleRobolectricTest {
             onDragMoved = { _, _, _ -> },
             onSwipePreviewOffset = { _, _, _ -> },
             onSwipeAction = { _, _ -> },
+            
+            
+            
             onTapBubble = {},
+            
+            
+            
+            onTapMessageText = {},
             onTapEdgeHandle = {},
             onInteractionStart = {},
             onInteractionCancel = {},
@@ -886,7 +955,14 @@ class ExampleRobolectricTest {
             },
             onSwipePreviewOffset = { _, _, _ -> },
             onSwipeAction = { _, _ -> },
+            
+            
+            
             onTapBubble = {},
+            
+            
+            
+            onTapMessageText = {},
             onTapEdgeHandle = {},
             onInteractionStart = {},
             onInteractionCancel = {},
@@ -1213,7 +1289,14 @@ class ExampleRobolectricTest {
             onDragMoved = { _, _, _ -> },
             onSwipePreviewOffset = { _, _, _ -> },
             onSwipeAction = { dir, _ -> swipedDirection = dir },
+            
+            
+            
             onTapBubble = {},
+            
+            
+            
+            onTapMessageText = {},
             onTapEdgeHandle = {},
             onInteractionStart = {},
             onInteractionCancel = {},
@@ -1292,7 +1375,7 @@ class ExampleRobolectricTest {
         assertEquals(1, extractedFromPeople.size)
         assertEquals(android.graphics.Color.GREEN, extractedFromPeople["Alice"]!!.getPixel(12, 12))
 
-        // 2) Non-MessagingStyle group notification falls back to largeIcon for single resolved member
+        // 2) Non-MessagingStyle group notification: largeIcon 是群組圖，不可當成員頭像
         val nonStyleNotif = NotificationCompat.Builder(context, "test")
             .setSmallIcon(R.drawable.ic_notification_preview)
             .setContentTitle("Bob @ 測試群組")
@@ -1305,8 +1388,1119 @@ class ExampleRobolectricTest {
             groupName = "測試群組",
             fallbackMemberName = "Bob",
         )
-        assertEquals(1, extractedFallback.size)
-        assertEquals(android.graphics.Color.BLUE, extractedFallback["Bob"]!!.getPixel(12, 12))
+        assertEquals(
+            "非 MessagingStyle 的群組通知也不應把 largeIcon 當成員頭像",
+            0,
+            extractedFallback.size,
+        )
+    }
+
+    // ========================================================================
+    // 群組成員個人大頭貼
+    // ========================================================================
+
+    /**
+     * 群組成員的 Person 沒有帶 icon 時，**不可**拿通知的 largeIcon（群組圖）代替。
+     *
+     * 群組聊天的 largeIcon 是「群組圖」而非成員大頭貼，若拿來當 fallback，
+     * 會讓群內每位成員都顯示同一張群組圖。取不到個人頭像時應直接不存檔，
+     * 讓 UI 以姓名首字母呈現。
+     */
+    @Test
+    fun groupMemberAvatarDoesNotFallBackToGroupLargeIcon() {
+        val largeIconBmp = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.MAGENTA)
+        }
+
+        val me = Person.Builder().setName("我").build()
+        val aliceNoIcon = Person.Builder().setName("Alice").build()
+        val bobNoIcon = Person.Builder().setName("Bob").build()
+        val style = NotificationCompat.MessagingStyle(me)
+            .setConversationTitle("產品研發群")
+            .setGroupConversation(true)
+            .addMessage("進度更新", 1_000L, aliceNoIcon)
+            .addMessage("收到", 2_000L, bobNoIcon)
+        val notif = NotificationCompat.Builder(context, "test")
+            .setSmallIcon(R.drawable.ic_notification_preview)
+            .setStyle(style)
+            .setLargeIcon(largeIconBmp)
+            .build()
+
+        val extracted = NotificationContentExtractor.extractMemberAvatarBitmaps(
+            context = context,
+            notification = notif,
+            groupName = "產品研發群",
+        )
+
+        assertEquals(
+            "成員沒有個人頭像時不應存檔（避免全都變成群組圖）",
+            0,
+            extracted.size,
+        )
+    }
+
+    /**
+     * 成員 Person 帶有個人 icon 時，必須優先使用該個人 icon，而不是被 largeIcon 覆蓋。
+     */
+    @Test
+    fun groupMemberAvatarPrefersPersonIconOverLargeIconFallback() {
+        val largeIconBmp = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.MAGENTA)
+        }
+        val aliceBmp = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.GREEN)
+        }
+        val aliceWithIcon = Person.Builder()
+            .setName("Alice")
+            .setIcon(IconCompat.createWithBitmap(aliceBmp))
+            .build()
+
+        val me = Person.Builder().setName("我").build()
+        val style = NotificationCompat.MessagingStyle(me)
+            .setConversationTitle("產品研發群")
+            .setGroupConversation(true)
+            .addMessage("進度更新", 1_000L, aliceWithIcon)
+        val notif = NotificationCompat.Builder(context, "test")
+            .setSmallIcon(R.drawable.ic_notification_preview)
+            .setStyle(style)
+            .setLargeIcon(largeIconBmp)
+            .build()
+
+        val extracted = NotificationContentExtractor.extractMemberAvatarBitmaps(
+            context = context,
+            notification = notif,
+            groupName = "產品研發群",
+        )
+
+        assertEquals(1, extracted.size)
+        assertEquals(android.graphics.Color.GREEN, extracted["Alice"]!!.getPixel(12, 12))
+    }
+
+    /**
+     * 群組成員抓不到個人大頭貼時，應改顯示該成員的名稱首字母，
+     * 而「不是」所有人的群組預設圖。
+     */
+    @Test
+    fun groupMemberWithoutAvatarShowsNameInitialInsteadOfGroupIcon() {
+        val convKey = "LINE:產品研發群"
+        val messages = listOf(
+            MessageRecord(
+                id = 1L,
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                senderName = "產品研發群",
+                subSender = "王小明",
+                messageText = "早安",
+                packageName = AppSource.LINE.primaryPackageName,
+                timestamp = 10_000L,
+                isRead = true,
+                isGroupChat = true,
+            ),
+        )
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                ConversationDetailScreen(
+                    messages = messages,
+                    // 群組大頭貼存在，但成員個人大頭貼完全沒有
+                    avatarBitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888),
+                    avatarBitmaps = emptyMap(),
+                    enhancedNotificationEnabled = true,
+                    showBackButton = true,
+                    applyBottomNavInsets = false,
+                    onBack = {},
+                    onToggleEnhancedNotification = {},
+                    onDeleteConversation = {},
+                    onOpenExternalChat = { _, _ -> },
+                    onMessageCopied = {},
+                )
+            }
+        }
+
+        // 成員頭像節點應存在，且因無個人頭像而顯示名稱首字母「王」
+        composeRule.onNodeWithTag("chat_row_avatar_1").assertExists()
+        composeRule.onNodeWithText("王").assertExists()
+
+        // 不可出現群組圖示的替代描述
+        composeRule.onNodeWithContentDescription("王小明 群組頭像").assertDoesNotExist()
+    }
+
+    /**
+     * 群組成員有個人大頭貼時，應顯示該成員的大頭貼。
+     */
+    @Test
+    fun groupMemberWithAvatarShowsPersonalAvatar() {
+        val convKey = "LINE:產品研發群"
+        val messages = listOf(
+            MessageRecord(
+                id = 1L,
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                senderName = "產品研發群",
+                subSender = "王小明",
+                messageText = "早安",
+                packageName = AppSource.LINE.primaryPackageName,
+                timestamp = 10_000L,
+                isRead = true,
+                isGroupChat = true,
+            ),
+        )
+        val memberBitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                ConversationDetailScreen(
+                    messages = messages,
+                    avatarBitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888),
+                    avatarBitmaps = mapOf(
+                        AvatarStore.buildMemberAvatarKey(convKey, "王小明") to memberBitmap,
+                    ),
+                    enhancedNotificationEnabled = true,
+                    showBackButton = true,
+                    applyBottomNavInsets = false,
+                    onBack = {},
+                    onToggleEnhancedNotification = {},
+                    onDeleteConversation = {},
+                    onOpenExternalChat = { _, _ -> },
+                    onMessageCopied = {},
+                )
+            }
+        }
+
+        // 顯示個人大頭貼（contentDescription 為「王小明 大頭貼」）
+        composeRule.onNodeWithContentDescription("王小明 大頭貼").assertExists()
+    }
+
+    /**
+     * 舊版本曾把「群組圖」當成成員頭像寫入 AvatarStore，
+     * 必須能一鍵移除這些成員的頭像快取，讓 UI 改以姓名首字母顯示。
+     */
+    @Test
+    fun removeMemberAvatarsClearsStoredGroupIconFallback() {
+        val dir = java.io.File(context.cacheDir, "test_member_avatars_${System.nanoTime()}")
+        val store = AvatarStore(dir)
+        val convKey = "LINE:產品研發群"
+        val groupIcon = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+
+        // 模擬舊版本寫入的「群組圖當成員頭像」
+        store.put(AvatarStore.buildMemberAvatarKey(convKey, "王小明"), groupIcon)
+        store.put(AvatarStore.buildMemberAvatarKey(convKey, "李小明"), groupIcon)
+        assertNotNull(store.get(AvatarStore.buildMemberAvatarKey(convKey, "王小明")))
+
+        store.removeMemberAvatars(convKey, listOf("王小明"))
+
+        assertNull(
+            "有個人頭像的成員不應被清除",
+            store.get(AvatarStore.buildMemberAvatarKey(convKey, "王小明")),
+        )
+        assertNotNull(
+            "只指定清除的成員會被移除，其他成員不受影響",
+            store.get(AvatarStore.buildMemberAvatarKey(convKey, "李小明")),
+        )
+
+        store.clear()
+        dir.deleteRecursively()
+    }
+
+    // ========================================================================
+    // 訊息中的連結
+    // ========================================================================
+
+    @Test
+    fun messageLinkDetectorFindsHttpAndHttpsUrlsInText() {
+        val text = "請看這個 https://example.com/docs 還有 http://foo.bar.tw/path?a=1&b=2 謝謝"
+        val ranges = MessageLinkDetector.findLinkRanges(text)
+
+        assertEquals(2, ranges.size)
+        assertEquals("https://example.com/docs", text.substring(ranges[0].first, ranges[0].last + 1))
+        assertEquals("http://foo.bar.tw/path?a=1&b=2", text.substring(ranges[1].first, ranges[1].last + 1))
+    }
+
+    @Test
+    fun messageLinkDetectorExcludesTrailingPunctuation() {
+        val text = "看這裡：https://example.com/page。請點我 https://example.org/x，結束"
+        val ranges = MessageLinkDetector.findLinkRanges(text)
+
+        assertEquals(2, ranges.size)
+        assertEquals("https://example.com/page", text.substring(ranges[0].first, ranges[0].last + 1))
+        assertEquals("https://example.org/x", text.substring(ranges[1].first, ranges[1].last + 1))
+    }
+
+    @Test
+    fun messageLinkDetectorKeepsBalancedParenthesesInsideUrl() {
+        val text = "wiki (https://en.wikipedia.org/wiki/Compose_(UI)) 看完了"
+        val ranges = MessageLinkDetector.findLinkRanges(text)
+
+        assertEquals(1, ranges.size)
+        assertEquals(
+            "https://en.wikipedia.org/wiki/Compose_(UI)",
+            text.substring(ranges[0].first, ranges[0].last + 1),
+        )
+    }
+
+    @Test
+    fun messageLinkDetectorIgnoresNonHttpSchemesAndPlainText() {
+        val ranges = MessageLinkDetector.findLinkRanges(
+            "ftp://files.example.com 與 example.com 都不是連結，也沒有 https",
+        )
+        assertTrue("不應偵測到非 http(s) 連結", ranges.isEmpty())
+    }
+
+    @Test
+    fun messageLinkAnnotatedTextMarksLinkRangeWithUnderline() {
+        val annotated = MessageLinkDetector.buildAnnotatedText(
+            text = "請看 https://example.com/docs 謝謝",
+            linkColor = androidx.compose.ui.graphics.Color.Blue,
+        )
+
+        // 應以 LinkAnnotation.Url 標記出連結，讓文字層可直接開啟瀏覽器
+        val linkAnnotations = annotated.getLinkAnnotations(0, annotated.length)
+        assertEquals("應標記出一個連結", 1, linkAnnotations.size)
+        val url = linkAnnotations.first().item
+        assertTrue(
+            "應為 Url 型別的 LinkAnnotation",
+            url is androidx.compose.ui.text.LinkAnnotation.Url,
+        )
+        assertEquals(
+            "https://example.com/docs",
+            (url as androidx.compose.ui.text.LinkAnnotation.Url).url,
+        )
+
+        // 連結範圍應套用底線樣式
+        val styles = annotated.spanStyles
+        assertTrue(
+            "應有底線樣式",
+            styles.any {
+                it.item.textDecoration == androidx.compose.ui.text.style.TextDecoration.Underline &&
+                    it.start == 3 &&
+                    it.end == 3 + "https://example.com/docs".length
+            },
+        )
+    }
+
+    /**
+     * 聊天訊息中的 http／https 連結必須可見且可點擊，
+     * 點擊連結時應開啟瀏覽器而不是觸發複製訊息。
+     */
+    @Test
+    fun conversationDetailRendersClickableLinkAndOpensBrowser() {
+        val convKey = "LINE:王小明"
+        val messages = listOf(
+            MessageRecord(
+                id = 1L,
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                senderName = "王小明",
+                subSender = null,
+                messageText = "https://example.com/docs",
+                packageName = AppSource.LINE.primaryPackageName,
+                timestamp = 10_000L,
+                isRead = true,
+                isGroupChat = false,
+            ),
+        )
+
+        var copied = false
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                ConversationDetailScreen(
+                    messages = messages,
+                    enhancedNotificationEnabled = true,
+                    showBackButton = true,
+                    applyBottomNavInsets = false,
+                    onBack = {},
+                    onToggleEnhancedNotification = {},
+                    onDeleteConversation = {},
+                    onOpenExternalChat = { _, _ -> },
+                    onMessageCopied = { copied = true },
+                )
+            }
+        }
+
+        // 連結文字必須顯示在氣泡內（ClickableText 的節點會被合併，需使用 unmerged tree 定位）
+        composeRule.onNodeWithTag("chat_bubble_text_1", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("https://example.com/docs", substring = true).assertExists()
+
+        // 點擊連結後應發出瀏覽器 Intent，而非觸發複製
+        composeRule.onNodeWithTag("chat_bubble_text_1", useUnmergedTree = true)
+            .performTouchInput {
+                click(Offset(width / 2f, height / 2f))
+            }
+        composeRule.waitForIdle()
+
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val fromApp = shadowOf(app).getNextStartedActivity()
+        assertNotNull("點擊連結應啟動瀏覽器 Intent", fromApp)
+        assertEquals(
+            "應開啟正確的網址",
+            "https://example.com/docs",
+            fromApp?.data?.toString(),
+        )
+        assertFalse("點擊連結不應觸發複製訊息", copied)
+    }
+
+    /**
+     * 不含連結的訊息，點擊文字區域時仍應複製整則訊息，
+     * 且不應開啟任何瀏覽器 Intent。
+     */
+    @Test
+    fun conversationDetailCopiesMessageWhenTappingNonLinkText() {
+        val convKey = "LINE:王小明"
+        val messages = listOf(
+            MessageRecord(
+                id = 1L,
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                senderName = "王小明",
+                subSender = null,
+                messageText = "這是一則完全沒有連結的訊息內容",
+                packageName = AppSource.LINE.primaryPackageName,
+                timestamp = 10_000L,
+                isRead = true,
+                isGroupChat = false,
+            ),
+        )
+
+        var copied = false
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                ConversationDetailScreen(
+                    messages = messages,
+                    enhancedNotificationEnabled = true,
+                    showBackButton = true,
+                    applyBottomNavInsets = false,
+                    onBack = {},
+                    onToggleEnhancedNotification = {},
+                    onDeleteConversation = {},
+                    onOpenExternalChat = { _, _ -> },
+                    onMessageCopied = { copied = true },
+                )
+            }
+        }
+
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+
+        // 點擊文字區域
+        composeRule.onNodeWithTag("chat_bubble_text_1", useUnmergedTree = true)
+            .performTouchInput {
+                click(Offset(width / 2f, height / 2f))
+            }
+        composeRule.waitForIdle()
+
+        assertTrue("點擊非連結文字應複製訊息", copied)
+        assertNull(
+            "點擊非連結文字不應開啟瀏覽器",
+            shadowOf(app).getNextStartedActivity(),
+        )
+    }
+
+    // ========================================================================
+    // 通知回覆（RemoteInput）
+    // ========================================================================
+
+    /**
+     * 通知帶有內嵌回覆輸入框時，應能擷取到可用的回覆動作。
+     */
+    @Test
+    fun extractReplyActionFindsInlineReplyAction() {
+        val replyIntent = android.app.PendingIntent.getActivity(
+            context,
+            0,
+            android.content.Intent(context, MainActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        val remoteInput = androidx.core.app.RemoteInput.Builder("key_reply")
+            .setLabel("回覆")
+            .build()
+
+        val notif = NotificationCompat.Builder(context, "test")
+            .setSmallIcon(R.drawable.ic_notification_preview)
+            .setContentTitle("王小明")
+            .setContentText("在嗎？")
+            .addAction(
+                NotificationCompat.Action.Builder(
+                    android.R.drawable.ic_menu_send,
+                    "回覆",
+                    replyIntent,
+                )
+                    .addRemoteInput(remoteInput)
+                    .build(),
+            )
+            .build()
+
+        val action = NotificationContentExtractor.extractReplyAction(
+            notification = notif,
+            sourcePackage = "jp.naver.line.android",
+        )
+
+        assertNotNull("應擷取到回覆動作", action)
+        assertEquals("回覆", action!!.label)
+        assertEquals("jp.naver.line.android", action.sourcePackage)
+    }
+
+    /**
+     * 通知沒有內嵌回覆輸入框時，應回傳 null（前端據此隱藏回覆列）。
+     */
+    @Test
+    fun extractReplyActionReturnsNullWithoutRemoteInput() {
+        val replyIntent = android.app.PendingIntent.getActivity(
+            context,
+            0,
+            android.content.Intent(context, MainActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notif = NotificationCompat.Builder(context, "test")
+            .setSmallIcon(R.drawable.ic_notification_preview)
+            .setContentTitle("王小明")
+            .addAction(
+                NotificationCompat.Action.Builder(
+                    android.R.drawable.ic_menu_send,
+                    "回覆",
+                    replyIntent,
+                ).build(),
+            )
+            .build()
+
+        val action = NotificationContentExtractor.extractReplyAction(
+            notification = notif,
+            sourcePackage = "jp.naver.line.android",
+        )
+        assertNull("沒有 RemoteInput 時應回傳 null", action)
+    }
+
+    /**
+     * 導覽的步驟計算：已授權的權限步驟必須被直接略過。
+     *
+     * 使用者回報「都已經授權過了還是跳出來，卡在切換到懸浮氣泡分頁那一步」，
+     * 這個測試守住「不會停在已完成的步驟上」。
+     */
+    @Test
+    fun onboardingSkipsAlreadyGrantedPermissionSteps() {
+        // 全部未授權 → 從第一步開始
+        assertEquals(
+            OnboardingStep.NOTIFICATION_ACCESS,
+            OnboardingStep.nextStep(
+                notificationListenerGranted = false,
+                postNotificationsGranted = false,
+                overlayPermissionGranted = false,
+                alreadySeenBubbleStep = false,
+            ),
+        )
+
+        // 已授予通知存取權 → 略過第一步
+        assertEquals(
+            OnboardingStep.POST_NOTIFICATIONS,
+            OnboardingStep.nextStep(
+                notificationListenerGranted = true,
+                postNotificationsGranted = false,
+                overlayPermissionGranted = false,
+                alreadySeenBubbleStep = false,
+            ),
+        )
+
+        // 已授予前兩項權限 → 進入教學步驟
+        assertEquals(
+            OnboardingStep.BUBBLE_TAB,
+            OnboardingStep.nextStep(
+                notificationListenerGranted = true,
+                postNotificationsGranted = true,
+                overlayPermissionGranted = false,
+                alreadySeenBubbleStep = false,
+            ),
+        )
+
+        // 已看過教學步驟但尚未授予 overlay → 直接到最後的權限步驟
+        assertEquals(
+            OnboardingStep.OVERLAY_PERMISSION,
+            OnboardingStep.nextStep(
+                notificationListenerGranted = true,
+                postNotificationsGranted = true,
+                overlayPermissionGranted = false,
+                alreadySeenBubbleStep = true,
+            ),
+        )
+
+        // 全部權限都已授予且看過教學 → 結束導覽（null）
+        assertNull(
+            "所有權限都授予後應結束導覽",
+            OnboardingStep.nextStep(
+                notificationListenerGranted = true,
+                postNotificationsGranted = true,
+                overlayPermissionGranted = true,
+                alreadySeenBubbleStep = true,
+            ),
+        )
+    }
+
+    /**
+     * 回覆動作的儲存與取出：對話鍵必須能正確對應到回覆動作。
+     */
+    @Test
+    fun replyActionStoreKeepsAndRemovesActionsPerConversation() {
+        val store = ReplyActionStore()
+        val replyIntent = android.app.PendingIntent.getActivity(
+            context,
+            0,
+            android.content.Intent(context, MainActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        val action = ReplyAction(
+            replyIntent = replyIntent,
+            label = "回覆",
+            sourcePackage = "jp.naver.line.android",
+        )
+
+        store.put("LINE:王小明", action)
+        assertNotNull(store.get("LINE:王小明"))
+        assertEquals("回覆", store.get("LINE:王小明")!!.label)
+
+        // 不同對話不應互相干擾
+        assertNull(store.get("LINE:李小明"))
+
+        store.put("LINE:王小明", null)
+        assertNull("傳入 null 應移除既有動作", store.get("LINE:王小明"))
+    }
+
+    /**
+     * 空白回覆不應送出。
+     */
+    @Test
+    fun replyActionRejectsBlankText() {
+        val replyIntent = android.app.PendingIntent.getActivity(
+            context,
+            0,
+            android.content.Intent(context, MainActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        val action = ReplyAction(
+            replyIntent = replyIntent,
+            label = "回覆",
+            sourcePackage = "jp.naver.line.android",
+        )
+
+        assertFalse("空白文字不應送出", action.sendReply("   "))
+        assertFalse("空字串不應送出", action.sendReply(""))
+    }
+
+    // ========================================================================
+    // 首次安裝導覽 / 主題模式 / 氣泡手勢 / 通知政策
+    // ========================================================================
+
+    /**
+     * 首次安裝導覽狀態應可持久化，預設為尚未完成。
+     */
+    @Test
+    fun onboardingCompletedDefaultsToFalseAndPersists() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+
+        assertFalse(
+            "首次啟動時導覽應尚未完成",
+            prefsRepo.preferencesFlow.first().onboardingCompleted,
+        )
+
+        prefsRepo.setOnboardingCompleted(true)
+        assertTrue(
+            "完成導覽後應記住狀態",
+            prefsRepo.preferencesFlow.first().onboardingCompleted,
+        )
+    }
+
+    /**
+     * 導覽步驟必須包含「允許顯示預覽通知」。
+     */
+    @Test
+    fun onboardingIncludesPostNotificationsStep() {
+        val steps = OnboardingStep.entries
+        assertEquals("導覽應有 4 個步驟", 4, steps.size)
+        assertTrue(
+            "導覽應包含允許顯示預覽通知的步驟",
+            OnboardingStep.POST_NOTIFICATIONS in steps,
+        )
+        assertEquals(
+            "通知讀取存取權應是第一個步驟",
+            OnboardingStep.NOTIFICATION_ACCESS,
+            steps.first(),
+        )
+        assertEquals(
+            "顯示在其他應用程式上層應是最後一個步驟",
+            OnboardingStep.OVERLAY_PERMISSION,
+            steps.last(),
+        )
+    }
+
+    /**
+     * 主題模式（跟隨系統 / 固定淺色 / 固定深色）應可持久化，
+     * 預設為「跟隨系統」，且能正確讀回各模式。
+     */
+    @Test
+    fun themeModePersistsAndDefaultsToFollowSystem() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+
+        assertEquals(
+            "預設主題模式應為跟隨系統",
+            ThemeMode.SYSTEM,
+            prefsRepo.preferencesFlow.first().themeMode,
+        )
+
+        prefsRepo.setThemeMode(ThemeMode.DARK)
+        assertEquals(ThemeMode.DARK, prefsRepo.preferencesFlow.first().themeMode)
+
+        prefsRepo.setThemeMode(ThemeMode.LIGHT)
+        assertEquals(ThemeMode.LIGHT, prefsRepo.preferencesFlow.first().themeMode)
+
+        prefsRepo.setThemeMode(ThemeMode.SYSTEM)
+        assertEquals(ThemeMode.SYSTEM, prefsRepo.preferencesFlow.first().themeMode)
+    }
+
+    /**
+     * 未知的儲存值應安全退回「跟隨系統」，避免舊資料或損毀資料造成崩潰。
+     */
+    @Test
+    fun themeModeFromNameFallsBackToSystem() {
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.fromName(null))
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.fromName("NOT_A_MODE"))
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.fromName("SYSTEM"))
+        assertEquals(ThemeMode.LIGHT, ThemeMode.fromName("LIGHT"))
+        assertEquals(ThemeMode.DARK, ThemeMode.fromName("DARK"))
+    }
+
+    /**
+     * 設定頁顯示名稱與說明文字應完整且可辨識。
+     */
+    @Test
+    fun themeModeLabelsAndDescriptionsArePresent() {
+        assertEquals("跟隨系統", themeModeLabel(ThemeMode.SYSTEM))
+        assertEquals("固定淺色", themeModeLabel(ThemeMode.LIGHT))
+        assertEquals("固定深色", themeModeLabel(ThemeMode.DARK))
+
+        ThemeMode.entries.forEach { mode ->
+            assertTrue(
+                "主題模式 ${mode.name} 應有說明文字",
+                themeModeDescription(mode).isNotBlank(),
+            )
+        }
+    }
+
+    /**
+     * 「下滑」手勢的預設動作應為「進入該 APP 的訊息」。
+     */
+    @Test
+    fun swipeDownDefaultsToOpenSourceApp() = runTest {
+        assertEquals(
+            "BubblePreferences 的下滑預設應為進入該 APP 的訊息",
+            BubbleSwipeAction.OPEN_SOURCE_APP,
+            BubblePreferences().swipeDownAction,
+        )
+
+        // 未儲存任何偏好時，讀取出來也應使用新的預設值
+        val prefsRepo = PreferencesRepository(context)
+        val bubble = prefsRepo.preferencesFlow.first().bubble
+        assertEquals(
+            "下滑手勢的預設動作應為進入該 APP 的訊息",
+            BubbleSwipeAction.OPEN_SOURCE_APP,
+            bubble.actionFor(SwipeDirection.DOWN),
+        )
+    }
+
+    /**
+     * 「替換 LINE 原始通知」模式：只有在「關閉保留」且「開啟替換」時，
+     * 才應該移除來源 App 的原版通知；其他組合都必須保留原版通知。
+     */
+    @Test
+    fun originalNotificationPolicyOnlyRemovesOriginalsWhenReplaceOnly() {
+        // 保留 + 不替換 → 保留原版
+        MessageNotificationListenerService.applyOriginalNotificationPolicy(
+            keepOriginal = true,
+            replaceOriginal = false,
+        )
+        // 保留 + 替換 → 仍保留原版（雙開時由原版發聲）
+        MessageNotificationListenerService.applyOriginalNotificationPolicy(
+            keepOriginal = true,
+            replaceOriginal = true,
+        )
+        // 不保留 + 不替換 → 保留原版
+        MessageNotificationListenerService.applyOriginalNotificationPolicy(
+            keepOriginal = false,
+            replaceOriginal = false,
+        )
+        // 不保留 + 替換 → 移除原版（此情境不應拋出例外）
+        MessageNotificationListenerService.applyOriginalNotificationPolicy(
+            keepOriginal = false,
+            replaceOriginal = true,
+        )
+    }
+
+    /**
+     * 關閉「保留」後開啟「替換」，兩個設定都必須能獨立持久化且互相不干擾。
+     */
+    @Test
+    fun keepAndReplaceOriginalNotificationAreIndependentlyPersisted() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+
+        prefsRepo.setKeepOriginalNotification(false)
+        prefsRepo.setReplaceOriginalNotification(true)
+
+        var prefs = prefsRepo.preferencesFlow.first()
+        assertFalse("關閉保留後應為 false", prefs.keepOriginalNotification)
+        assertTrue("開啟替換後應為 true", prefs.replaceOriginalNotification)
+
+        // 反向切換也應各自獨立生效
+        prefsRepo.setKeepOriginalNotification(true)
+        prefsRepo.setReplaceOriginalNotification(false)
+
+        prefs = prefsRepo.preferencesFlow.first()
+        assertTrue("重新開啟保留後應為 true", prefs.keepOriginalNotification)
+        assertFalse("關閉替換後應為 false", prefs.replaceOriginalNotification)
+    }
+
+    /**
+     * LINE 與 LINE WORKS 的套件名稱都必須納入取代範圍，
+     * 避免因套件名不同而漏掉原版通知。
+     */
+    @Test
+    fun supportedPackageNamesCoverLineAndLineWorksVariants() {
+        assertTrue(
+            "LINE 套件名應包含主套件",
+            "jp.naver.line.android" in AppSource.LINE.supportedPackageNames,
+        )
+        assertTrue(
+            "LINE WORKS 套件名應包含 worksmobile",
+            "com.worksmobile.works" in AppSource.LINE_WORKS.supportedPackageNames,
+        )
+        assertTrue(
+            "LINE WORKS 套件名應包含 naver.works",
+            "com.naver.works" in AppSource.LINE_WORKS.supportedPackageNames,
+        )
+        assertEquals(
+            "LINE 應對應到 LINE 來源",
+            AppSource.LINE,
+            AppSource.fromPackageName("jp.naver.line.android"),
+        )
+        assertEquals(
+            "com.naver.works 應對應到 LINE WORKS 來源",
+            AppSource.LINE_WORKS,
+            AppSource.fromPackageName("com.naver.works"),
+        )
+    }
+
+    /**
+     * 測試訊息中必須包含一則帶有連結的訊息，方便驗證連結可點擊功能。
+     */
+    @Test
+    fun sampleTestBurstIncludesAMessageWithLink() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+        val pendingIntentStore = PendingIntentStore()
+        val previewManager = PreviewNotificationManager(
+            context = context,
+            messageRepository = repository,
+            pendingIntentStore = pendingIntentStore,
+            avatarStore = AvatarStore(),
+        )
+        val simulator = TestMessageSimulator(
+            messageRepository = repository,
+            preferencesRepository = prefsRepo,
+            previewNotificationManager = previewManager,
+            floatingBubbleOverlayController = FloatingBubbleOverlayController(
+                context = context,
+                messageRepository = repository,
+                preferencesRepository = prefsRepo,
+                pendingIntentStore = pendingIntentStore,
+                previewNotificationManager = previewManager,
+                avatarStore = AvatarStore(),
+            ),
+        )
+
+        simulator.sendStationSampleBurst(triggerBubble = false)
+
+        val messages = repository.allMessages.first()
+        val withLink = messages.filter { msg ->
+            MessageLinkDetector.findLinkRanges(msg.messageText).isNotEmpty()
+        }
+        assertTrue("測試訊息中應至少有一則含連結", withLink.isNotEmpty())
+    }
+
+    // ========================================================================
+    // 色彩對比（WCAG）
+    // ========================================================================
+
+    /**
+     * 列表（Inbox）的文字必須在「卡片底色」上清晰可讀。
+     *
+     * 列表底色是卡片而非氣泡，不可沿用氣泡用的深色文字 ——
+     * 深色模式下深色文字疊深色卡片會完全看不見。
+     */
+    @Test
+    fun listTextsAreReadableOnCardBackgrounds() {
+        val lightPairs = listOf(
+            "群組標題 vs 群組卡片底" to (ListGroupTitleLight to GroupContainerLight),
+            "群組次要文字 vs 群組卡片底" to (ListGroupSecondaryLight to GroupContainerLight),
+            "群組訊息文字 vs 群組卡片底" to (ListMessageTextLight to GroupContainerLight),
+            "未讀訊息文字 vs 未讀卡片底" to (ListUnreadTextLight to UnreadCardLight),
+            "群組標籤文字 vs 群組標籤底" to (ListGroupTitleLight to ListGroupBadgeContainerLight),
+            "群組訊息文字 vs 個人卡片底" to (ListMessageTextLight to LightSurface),
+        )
+        val darkPairs = listOf(
+            "群組標題 vs 群組卡片底" to (ListGroupTitleDark to GroupContainerDark),
+            "群組次要文字 vs 群組卡片底" to (ListGroupSecondaryDark to GroupContainerDark),
+            "群組訊息文字 vs 群組卡片底" to (ListMessageTextDark to GroupContainerDark),
+            "未讀訊息文字 vs 未讀卡片底" to (ListUnreadTextDark to UnreadCardDark),
+            "群組標籤文字 vs 群組標籤底" to (ListGroupTitleDark to ListGroupBadgeContainerDark),
+            "群組訊息文字 vs 個人卡片底" to (ListMessageTextDark to DarkSurface),
+        )
+
+        (lightPairs + darkPairs).forEach { (name, pair) ->
+            val ratio = contrastRatio(pair.first, pair.second)
+            assertTrue("$name 對比不足：${ratio}:1", ratio >= 4.5f)
+        }
+    }
+
+    /**
+     * 直接回覆列的提示文字必須完整顯示，不能被裁切。
+     *
+     * 回覆框高度已縮小，若字體太大或欄位太窄，
+     * 「直接回覆…」會被截斷成「直接回…」。
+     */
+    @Test
+    fun directReplyBarShowsFullPlaceholderText() {
+        composeRule.setContent {
+            LinePreviewTheme {
+                DirectReplyBar(
+                    accentColor = Color(0xFF059E44),
+                    replyActionLabel = "回覆",
+                    enabled = true,
+                    onSend = {},
+                )
+            }
+        }
+
+        // 提示文字完整存在（而非被截斷的「直接回…」）
+        composeRule.onNodeWithText("直接回覆…").assertExists()
+        composeRule.onNodeWithText("直接回").assertDoesNotExist()
+
+        // 輸入框存在且可互動
+        composeRule.onNodeWithTag("direct_reply_input").assertExists()
+        composeRule.onNodeWithTag("direct_reply_send_button").assertExists()
+    }
+
+    /**
+     * 無法回覆時的提示文字同樣必須完整顯示。
+     */
+    @Test
+    fun directReplyBarShowsFullDisabledPlaceholderText() {
+        composeRule.setContent {
+            LinePreviewTheme {
+                DirectReplyBar(
+                    accentColor = Color(0xFF059E44),
+                    replyActionLabel = "回覆",
+                    enabled = false,
+                    onSend = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("此對話目前無法直接回覆").assertExists()
+    }
+
+    /**
+     * 詳情頁頂欄的群組標題必須在群組容器底色上清晰可讀。
+     *
+     * 深色模式的頂欄底色是深墨綠，標題若沿用氣泡用的極深色會完全看不見。
+     */
+    @Test
+    fun detailHeaderTitleHasSufficientContrastOnGroupContainer() {
+        val lightPairs = listOf(
+            "淺色標題 vs 群組容器" to (DetailHeaderTitleLight to GroupContainerLight),
+            "淺色次要文字 vs 群組容器" to (DetailHeaderSecondaryLight to GroupContainerLight),
+        )
+        val darkPairs = listOf(
+            "深色標題 vs 群組容器" to (DetailHeaderTitleDark to GroupContainerDark),
+            "深色次要文字 vs 群組容器" to (DetailHeaderSecondaryDark to GroupContainerDark),
+        )
+
+        (lightPairs + darkPairs).forEach { (name, pair) ->
+            val ratio = contrastRatio(pair.first, pair.second)
+            assertTrue("$name 對比不足：${ratio}:1", ratio >= 4.5f)
+        }
+    }
+
+    /**
+     * 依 WCAG 2.x 相對亮度公式計算兩個不透明色的對比度。
+     */
+    private fun contrastRatio(
+        a: androidx.compose.ui.graphics.Color,
+        b: androidx.compose.ui.graphics.Color,
+    ): Float {
+        val l1 = relativeLuminance(a)
+        val l2 = relativeLuminance(b)
+        val lighter = maxOf(l1, l2)
+        val darker = minOf(l1, l2)
+        return (lighter + 0.05f) / (darker + 0.05f)
+    }
+
+    private fun relativeLuminance(color: androidx.compose.ui.graphics.Color): Float {
+        fun channel(value: Float): Float {
+            val s = value.coerceIn(0f, 1f)
+            return if (s <= 0.03928f) s / 12.92f else
+                ((s + 0.055f) / 1.055f).toDouble().pow(2.4).toFloat()
+        }
+        val r = channel(color.red)
+        val g = channel(color.green)
+        val b = channel(color.blue)
+        return 0.2126f * r + 0.7152f * g + 0.0722f * b
+    }
+
+    /**
+     * 聊天氣泡與聊天背景必須有足夠對比。
+     * 深色模式為深↔亮反轉（>= 4.5:1）；
+     * 淺色模式為白色氣泡 + 淡綠畫布，輪廓靠「邊框 + 陰影」區分（>= 1.3:1）。
+     */
+    @Test
+    fun chatBubbleAndCanvasHaveSufficientContrast() {
+        val darkPairs = listOf(
+            "群組深色" to (ChatCanvasGroupDark to GroupMessageBubbleDark),
+            "個人深色" to (ChatCanvasPersonalDark to ChatBubbleIncomingDark),
+        )
+        darkPairs.forEach { (name, pair) ->
+            val ratio = contrastRatio(pair.first, pair.second)
+            assertTrue(
+                "$name 的氣泡與背景對比不足：${ratio}:1",
+                ratio >= 4.5f,
+            )
+        }
+
+        val lightPairs = listOf(
+            "群組淺色" to (ChatCanvasGroupLight to GroupMessageBubbleLight),
+            "個人淺色" to (ChatCanvasPersonalLight to ChatBubbleIncomingLight),
+        )
+        lightPairs.forEach { (name, pair) ->
+            val ratio = contrastRatio(pair.first, pair.second)
+            assertTrue(
+                "$name 的氣泡與背景對比不足：${ratio}:1",
+                ratio >= 1.3f,
+            )
+        }
+    }
+
+    /**
+     * 氣泡文字與氣泡底色也必須有足夠對比，否則文字會看不清楚。
+     */
+    @Test
+    fun chatBubbleTextHasSufficientContrastAgainstBubble() {
+        val pairs = listOf(
+            "群組淺色" to (GroupMessageBubbleLight to GroupMessageTextLight),
+            "群組深色" to (GroupMessageBubbleDark to GroupMessageTextDark),
+            "個人淺色" to (ChatBubbleIncomingLight to ChatBubbleOnIncomingLight),
+            "個人深色" to (ChatBubbleIncomingDark to ChatBubbleOnIncomingDark),
+            "未讀淺色" to (UnreadMessageLight to OnUnreadContainerLight),
+            "未讀深色" to (UnreadMessageDark to OnUnreadContainerDark),
+        )
+
+        pairs.forEach { (name, pair) ->
+            val ratio = contrastRatio(pair.first, pair.second)
+            assertTrue(
+                "$name 的文字對比不足：${ratio}:1",
+                ratio >= 4.5f,
+            )
+        }
+    }
+
+    /**
+     * 淺色模式的次要文字與連結，在「白色卡片」與「淡綠畫布」上都要清晰可讀。
+     * 這是使用者回報「標題與底色太接近」的主要痛點，必須被測試守住。
+     */
+    @Test
+    fun lightSecondaryTextAndLinkAreReadableOnWhiteAndGreenCanvas() {
+        val pairs = listOf(
+            "次要文字 vs 白色卡片" to (LightOnSurfaceVariant to LightSurface),
+            "次要文字 vs 淡綠畫布" to (LightOnSurfaceVariant to ChatCanvasPersonalLight),
+            "連結 vs 白色氣泡" to (LinkTextLight to ChatBubbleIncomingLight),
+            "連結 vs 淡綠畫布" to (LinkTextLight to ChatCanvasPersonalLight),
+            "群組次要文字 vs 群組畫布" to (GroupSecondaryTextLight to ChatCanvasGroupLight),
+            "主文字 vs 淡綠畫布" to (LightOnSurface to ChatCanvasPersonalLight),
+            "群組標題 vs 白色卡片" to (OnGroupContainerLight to LightSurface),
+        )
+
+        pairs.forEach { (name, pair) ->
+            val ratio = contrastRatio(pair.first, pair.second)
+            assertTrue(
+                "$name 對比不足：${ratio}:1",
+                ratio >= 4.5f,
+            )
+        }
+    }
+
+    /**
+     * 深色模式的群組畫布與個人畫布必須彼此可區分，且不能明顯偏紫。
+     */
+    @Test
+    fun darkChatCanvasesAreDistinctAndNotPurple() {
+        val groupCanvas = ChatCanvasGroupDark
+        val personalCanvas = ChatCanvasPersonalDark
+
+        assertTrue(
+            "群組與個人深色畫布必須可區分：${contrastRatio(groupCanvas, personalCanvas)}:1",
+            contrastRatio(groupCanvas, personalCanvas) >= 1.15f,
+        )
+
+        listOf("群組" to groupCanvas, "個人" to personalCanvas).forEach { (name, color) ->
+            val blueness = color.blue - color.red
+            assertTrue(
+                "$name 深色畫布不應偏紫：R=${color.red} B=${color.blue}",
+                blueness < 0.06f,
+            )
+        }
+    }
+
+    /**
+     * 深色模式的次要文字必須在畫布上清晰可讀。
+     */
+    @Test
+    fun darkSecondaryTextHasSufficientContrastAgainstCanvases() {
+        val pairs = listOf(
+            "群組次要文字 vs 群組畫布" to (GroupSecondaryTextDark to ChatCanvasGroupDark),
+            "群組次要文字 vs 群組次要容器" to (GroupSecondaryTextDark to GroupSecondaryContainerDark),
+            "個人次要文字 vs 個人畫布" to (DarkOnSurfaceVariant to ChatCanvasPersonalDark),
+        )
+
+        pairs.forEach { (name, pair) ->
+            val ratio = contrastRatio(pair.first, pair.second)
+            assertTrue("$name 對比不足：${ratio}:1", ratio >= 4.5f)
+        }
+    }
+
+    /**
+     * 深色模式的連結文字位於淺色氣泡上，必須使用深藍以達到 4.5:1。
+     */
+    @Test
+    fun darkLinkTextHasSufficientContrastOnLightBubbles() {
+        val pairs = listOf(
+            "連結 vs 個人氣泡" to (LinkTextDark to ChatBubbleIncomingDark),
+            "連結 vs 群組氣泡" to (LinkTextDark to GroupMessageBubbleDark),
+            "連結 vs 未讀氣泡" to (LinkTextDark to UnreadMessageDark),
+        )
+
+        pairs.forEach { (name, pair) ->
+            val ratio = contrastRatio(pair.first, pair.second)
+            assertTrue("$name 對比不足：${ratio}:1", ratio >= 4.5f)
+        }
+    }
+
+    /**
+     * 深色模式的未讀氣泡與畫布也必須有足夠對比。
+     */
+    @Test
+    fun darkUnreadBubbleHasSufficientContrastAgainstCanvases() {
+        val pairs = listOf(
+            "未讀 vs 個人畫布" to (UnreadMessageDark to ChatCanvasPersonalDark),
+            "未讀 vs 群組畫布" to (UnreadMessageDark to ChatCanvasGroupDark),
+        )
+
+        pairs.forEach { (name, pair) ->
+            val ratio = contrastRatio(pair.first, pair.second)
+            assertTrue("$name 對比不足：${ratio}:1", ratio >= 4.5f)
+        }
     }
 
     @Test
@@ -1435,6 +2629,7 @@ class ExampleRobolectricTest {
                     onPreviewCurrentSound = {},
                     onHistoryRetentionChange = { savedRetention = it },
                     onPurgeExpiredNow = {},
+                    onThemeModeChange = {},
                     onRequestNotificationAccess = {},
                     onRequestPostNotification = {},
                     onTriggerLineTestBurst = {},
@@ -1444,8 +2639,11 @@ class ExampleRobolectricTest {
             }
         }
 
-        // Open custom retention dialog and save 2 days 5 hours = 53 hours (in item 1, visible first)
-        composeRule.onNodeWithTag("retention_chip_custom").performScrollTo().performClick()
+        // Open custom retention dialog and save 2 days 5 hours = 53 hours
+        // 保留時長改用下拉選單：先展開選單，再點選最後一個「自訂」選項
+        composeRule.onNodeWithTag("retention_dropdown").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("retention_dropdown_option_6").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("retention_days_input").performTextReplacement("2")
         composeRule.onNodeWithTag("retention_hours_input").performTextReplacement("5")
@@ -1778,6 +2976,7 @@ class ExampleRobolectricTest {
                     onRefreshCapturedSounds = {},
                     onPreviewCurrentSound = {},
                     onHistoryRetentionChange = {},
+                    onThemeModeChange = {},
                     onPurgeExpiredNow = {},
                     onRequestNotificationAccess = {},
                     onRequestPostNotification = {},

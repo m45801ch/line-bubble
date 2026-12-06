@@ -2,6 +2,10 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material3.ripple
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,7 +71,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -89,6 +95,7 @@ import com.example.ui.components.formatLineChatTimestamp
 import com.example.ui.theme.LocalBrandColors
 import com.example.ui.theme.MonoCounterStyle
 import com.example.ui.theme.MonoTimestampStyle
+import com.example.ui.theme.appSpatialSpec
 
 private val LineUnreadBadgeRed = Color(0xFFD92D20)
 
@@ -542,17 +549,43 @@ private fun ConversationLineRow(
         isSelected && conversation.isGroupChat -> brand.groupContainer
         isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
         conversation.isGroupChat && hasUnreadHighlight -> brand.groupContainer
-        conversation.isGroupChat -> brand.groupContainer.copy(alpha = 0.52f)
+        // 群組卡片使用不透明底色 + 明顯邊框，避免相鄰的群組卡片在深色模式下混在一起。
+        conversation.isGroupChat -> brand.groupContainer.copy(alpha = 0.82f)
         hasUnreadHighlight -> brand.unreadCardContainer
         else -> MaterialTheme.colorScheme.surface
     }
+
+    // 按壓回饋：輕微縮放（Material 3 Expressive 的 scale-feedback 規範 0.95–1.05）
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.98f else 1f,
+        animationSpec = appSpatialSpec(fast = true),
+        label = "conversationRowPressScale",
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .background(rowBackgroundColor)
+            // 群組卡片加上明顯邊框，讓相鄰的群組卡片之間有清楚的分隔線
+            // （深色模式下若僅靠半透明底色，相鄰卡片會混在一起）。
+            .then(
+                if (conversation.isGroupChat) {
+                    Modifier.border(
+                        width = 1.dp,
+                        color = brand.groupBorder.copy(alpha = 0.85f),
+                        shape = RectangleShape,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
@@ -580,11 +613,21 @@ private fun ConversationLineRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Left: Sender Avatar
+            // 群組對話若已解析出最新發送者且沒有個人頭像，顯示該成員的名稱首字母，
+            // 讓每則群組訊息仍可辨識來源，而不是全部共用群組預設圖。
+            val groupLatestSender = if (conversation.isGroupChat) {
+                conversation.stackedPreviewMessages.lastOrNull()
+                    ?.subSender
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
             SenderAvatar(
                 bitmap = avatarBitmap,
-                senderName = conversation.senderName,
+                senderName = groupLatestSender ?: conversation.senderName,
                 source = conversation.source,
-                isGroupChat = conversation.isGroupChat,
+                isGroupChat = conversation.isGroupChat && groupLatestSender == null,
                 size = 52.dp,
             )
 
@@ -604,7 +647,7 @@ private fun ConversationLineRow(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = if (conversation.isGroupChat) {
-                            brand.groupMessageText
+                            brand.listGroupTitle
                         } else {
                             MaterialTheme.colorScheme.onSurface
                         },
@@ -614,8 +657,8 @@ private fun ConversationLineRow(
                     )
                     if (conversation.isGroupChat) {
                         Surface(
-                            color = brand.groupAccent.copy(alpha = 0.16f),
-                            contentColor = brand.onGroupContainer,
+                            color = brand.listGroupBadgeContainer,
+                            contentColor = brand.listGroupTitle,
                             shape = RoundedCornerShape(6.dp),
                             modifier = Modifier
                                 .border(0.8.dp, brand.groupBorder, RoundedCornerShape(6.dp))
@@ -655,7 +698,7 @@ private fun ConversationLineRow(
                         text = "來自群組：${conversation.senderName}",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,
-                        color = brand.groupSecondaryText,
+                        color = brand.listGroupSecondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("group_origin_label_$cardIndex"),
@@ -667,8 +710,8 @@ private fun ConversationLineRow(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = if (hasUnreadHighlight) FontWeight.Medium else FontWeight.Normal,
                     color = when {
-                        hasUnreadHighlight -> brand.onUnreadContainer
-                        conversation.isGroupChat -> brand.groupMessageText
+                        hasUnreadHighlight -> brand.listUnreadText
+                        conversation.isGroupChat -> brand.listMessageText
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     maxLines = 1,
@@ -687,7 +730,7 @@ private fun ConversationLineRow(
                     text = formatLineChatTimestamp(conversation.latestTimestamp),
                     style = MonoTimestampStyle,
                     color = if (conversation.isGroupChat) {
-                        brand.groupSecondaryText
+                        brand.listGroupSecondary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -757,7 +800,7 @@ private fun ConversationLineRow(
                         text = "共 ${conversation.totalMessageCount} 則",
                         style = MonoCounterStyle.copy(fontSize = 11.sp),
                         color = if (conversation.isGroupChat) {
-                            brand.groupSecondaryText
+                            brand.listGroupSecondary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -872,8 +915,10 @@ private fun InboxEmptyState(
 }
 
 /**
- * 群組對話優先用「最新一則訊息的發送者」個人頭像，
- * 取不到時才退回群組頭像，讓列表能顯示成員人像。
+ * 群組對話優先用「最新一則訊息的發送者」個人頭像。
+ *
+ * 取不到個人頭像時回傳 null（而非退回群組預設圖），
+ * 讓 [SenderAvatar] 改顯示該成員的名稱首字母，方便辨識是誰送的訊息。
  */
 private fun resolveConversationAvatarBitmap(
     conversation: ConversationSummary,
@@ -892,5 +937,4 @@ private fun resolveConversationAvatarBitmap(
     val memberAliasKey = MessageRepository.buildConversationKey(conversation.source, latestMember)
     return avatarBitmaps[memberKey]
         ?: avatarBitmaps[memberAliasKey]
-        ?: avatarBitmaps[conversation.conversationKey]
 }

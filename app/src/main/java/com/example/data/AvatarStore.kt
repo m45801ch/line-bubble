@@ -64,6 +64,27 @@ class AvatarStore(
         _version.value = _version.value + 1L
     }
 
+    /**
+     * 移除指定對話下所有群組成員的頭像快取。
+     *
+     * 當來源 App 通知沒有提供成員個人頭像時，App 不再把「群組圖」當成員頭像儲存；
+     * 這個方法用來清掉舊版本可能已寫入的群組圖，讓 UI 改以姓名首字母顯示。
+     */
+    fun removeMemberAvatars(conversationKey: String, memberNames: Collection<String>) {
+        if (memberNames.isEmpty()) return
+        var changed = false
+        memberNames.forEach { memberName ->
+            val key = buildMemberAvatarKey(conversationKey, memberName)
+            if (cache.remove(key) != null) changed = true
+            fileForKey(key)?.let { file ->
+                if (file.exists() && file.delete()) changed = true
+            }
+        }
+        if (changed) {
+            _version.value = _version.value + 1L
+        }
+    }
+
     fun clear() {
         cache.evictAll()
         cacheDir?.listFiles()?.forEach { file ->

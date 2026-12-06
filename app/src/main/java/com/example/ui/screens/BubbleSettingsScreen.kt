@@ -361,6 +361,11 @@ fun BubbleSettingsScreen(
                                     }
                                 }
                             },
+                            onTapMessageText = {
+                                // 點擊訊息框文字 → 進入該 App 的訊息記錄介面
+                                sandboxBubbleVisible = false
+                                onSandboxSwipeFeedback("點擊訊息框文字觸發「${BubbleSwipeAction.OPEN_SOURCE_APP.label}」")
+                            },
                             onAutoHidden = {
                                 sandboxBubbleVisible = false
                             },

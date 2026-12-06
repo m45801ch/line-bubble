@@ -60,6 +60,7 @@ class BubbleOverlayView(
     private val onSwipePreviewOffset: (dxPx: Float, dyPx: Float, springBack: Boolean) -> Unit,
     private val onSwipeAction: (SwipeDirection, BubbleSwipeAction) -> Unit,
     private val onTapBubble: () -> Unit,
+    private val onTapMessageText: () -> Unit,
     private val onTapEdgeHandle: () -> Unit,
     private val onInteractionStart: () -> Unit,
     private val onInteractionCancel: () -> Unit,
@@ -189,6 +190,9 @@ class BubbleOverlayView(
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             maxWidth = (248 * density).toInt()
+            // 點擊訊息框文字 → 進入該 App 的訊息記錄（與點擊頭像/氣泡本體不同）
+            isClickable = true
+            setOnClickListener { onTapMessageText() }
         }
 
         messageCard.addView(senderTextView)

@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -65,6 +66,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,11 +94,14 @@ import com.example.data.AppSource
 import com.example.data.ReplaceSoundMode
 import com.example.service.FloatingBubbleOverlayController
 import com.example.service.LaunchChatResult
+import com.example.data.ThemeMode
 import com.example.service.PreviewNotificationManager
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
 import com.example.ui.components.HelpIconButton
 import com.example.ui.components.InAppFloatingBubblesLayer
+import com.example.ui.components.OnboardingGuide
+import com.example.ui.components.OnboardingStep
 import com.example.ui.screens.BubbleSettingsScreen
 import com.example.ui.screens.ConversationDetailScreen
 import com.example.ui.screens.ChatControlsScreen
@@ -123,7 +128,14 @@ class MainActivity : ComponentActivity() {
         deepLinkConversationKey.value = intent?.getStringExtra(EXTRA_CONVERSATION_KEY)
 
         setContent {
-            LinePreviewTheme {
+            // 主題模式：跟隨系統 / 固定淺色 / 固定深色
+            val themeMode = viewModel.uiState.collectAsState().value.preferences.themeMode
+            val useDarkTheme = when (themeMode) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            LinePreviewTheme(darkTheme = useDarkTheme) {
                 LinePreviewRoot(
                     viewModel = viewModel,
                     pendingDeepLinkKey = deepLinkConversationKey.value,
@@ -160,6 +172,69 @@ fun LinePreviewRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+
+    // 首次安裝的權限導覽：未完成且尚未略過時顯示
+    var onboardingStep by remember { mutableStateOf<OnboardingStep?>(null) }
+    var onboardingStarted by remember { mutableStateOf(false) }
+
+    // 必須等偏好設定載入完成（isLoading == false）才能判斷是否顯示導覽。
+    // 否則 uiState 仍是 initialValue（preferences.onboardingCompleted 預設為 false），
+    // 會誤判成「未完成」而反覆跳出導覽。
+    LaunchedEffect(uiState.isLoading, uiState.preferences.onboardingCompleted) {
+        if (uiState.isLoading) return@LaunchedEffect
+        if (!onboardingStarted && !uiState.preferences.onboardingCompleted) {
+            onboardingStarted = true
+            onboardingStep = OnboardingStep.NOTIFICATION_ACCESS
+        }
+    }
+
+    // 使用者只要完成任一步驟（或按「完成」／「略過」），就記住不再顯示導覽。
+    // 若等到最後一步才記錄，使用者中途離開 App 後下次啟動會重新看到導覽。
+    LaunchedEffect(onboardingStep) {
+        if (onboardingStep != null) {
+            viewModel.completeOnboarding()
+        }
+    }
+
+    // 導覽一律跳到「第一個尚未完成的步驟」。
+    //
+    // 使用者若已經授予通知存取權／顯示通知／顯示在上層，進入導覽時會直接略過該步，
+    // 不會停在已經授權的步驟上（例如已經全部授權卻卡在「切換到懸浮氣泡分頁」）。
+    //
+    // 「切換到懸浮氣泡分頁」是教學步驟而非權限步驟，只有在使用者按下「我知道了」
+    // 後才會前進；因此計算下一步時需把它排除在「已完成」之外。
+    LaunchedEffect(
+        uiState.isLoading,
+        onboardingStep,
+        uiState.permissionStatus.notificationListenerGranted,
+        uiState.permissionStatus.postNotificationsGranted,
+        uiState.permissionStatus.overlayPermissionGranted,
+    ) {
+        if (uiState.isLoading) return@LaunchedEffect
+        val perms = uiState.permissionStatus
+
+        // 使用者已看過教學步驟（曾經停留在 BUBBLE_TAB）→ 直接跳到最後一個權限步驟。
+        val alreadySeenBubbleStep = onboardingStep == OnboardingStep.BUBBLE_TAB ||
+            onboardingStep == OnboardingStep.OVERLAY_PERMISSION
+
+        val nextStep = OnboardingStep.nextStep(
+            notificationListenerGranted = perms.notificationListenerGranted,
+            postNotificationsGranted = perms.postNotificationsGranted,
+            overlayPermissionGranted = perms.overlayPermissionGranted,
+            alreadySeenBubbleStep = alreadySeenBubbleStep,
+        )
+
+        if (nextStep == null) {
+            // 所有權限都已授予且教學步驟也看過 → 結束導覽。
+            viewModel.completeOnboarding()
+            onboardingStep = null
+            return@LaunchedEffect
+        }
+
+        if (onboardingStep != nextStep) {
+            onboardingStep = nextStep
+        }
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshPermissions()
@@ -411,6 +486,14 @@ fun LinePreviewRoot(
                                             enhancedNotificationEnabled = detailEnhanced,
                                             showBackButton = false,
                                             applyBottomNavInsets = false,
+                                            replyActionLabel = activeKey?.let {
+                                                viewModel.replyActionFor(it)?.label
+                                            },
+                                            onSendDirectReply = { text ->
+                                                activeKey?.let { key ->
+                                                    viewModel.sendDirectReply(key, text)
+                                                } ?: false
+                                            },
                                             onBack = {},
                                             onToggleEnhancedNotification = { enabled ->
                                                 val latest = detailMessages.lastOrNull()
@@ -547,6 +630,7 @@ fun LinePreviewRoot(
                                                 viewModel.purgeExpiredNow()
                                                 scope.launch { snackbarHostState.showSnackbar("已清理過期歷史訊息") }
                                             },
+                                            onThemeModeChange = viewModel::setThemeMode,
                                             onRequestNotificationAccess = openListenerSettings,
                                             onRequestPostNotification = requestPostNotifications,
                                             onTriggerLineTestBurst = {
@@ -618,45 +702,48 @@ fun LinePreviewRoot(
                         contentWindowInsets = WindowInsets.safeDrawing,
                         snackbarHost = { SnackbarHost(snackbarHostState) },
                     ) { innerPadding ->
-                        NavHost(
-                            navController = navController,
-                            startDestination = ROUTE_INBOX,
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(innerPadding),
                         ) {
-                            composable(ROUTE_INBOX) {
-                                InboxScreen(
-                                    uiState = uiState,
-                                    selectedConversationKey = null,
-                                    onOpenLeftMenu = openLeftDrawer,
-                                    onSelectConversation = { key ->
-                                        viewModel.markConversationRead(key)
-                                        navController.navigate("detail/${Uri.encode(key)}")
-                                    },
-                                    onOpenExternalChat = { conv ->
-                                        handleOpenExternalChat(conv.conversationKey, conv.source, conv.packageName)
-                                    },
-                                    onToggleChatEnhanced = { conv, enabled ->
-                                        viewModel.setConversationEnhancedEnabled(
-                                            conversationKey = conv.conversationKey,
-                                            senderName = conv.senderName,
-                                            source = conv.source,
-                                            isGroupChat = conv.isGroupChat,
-                                            enabled = enabled,
-                                        )
-                                    },
-                                    onDeleteConversation = { key ->
-                                        viewModel.deleteConversation(key)
-                                        scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
-                                    },
-                                    onFilterChange = viewModel::setFilter,
-                                    onSearchQueryChange = viewModel::setSearchQuery,
-                                    onRequestNotificationAccess = openListenerSettings,
-                                    onRequestPostNotification = requestPostNotifications,
-                                    onTriggerSampleBursts = viewModel::triggerBothTestBursts,
-                                )
-                            }
+                            NavHost(
+                                navController = navController,
+                                startDestination = ROUTE_INBOX,
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                composable(ROUTE_INBOX) {
+                                    InboxScreen(
+                                        uiState = uiState,
+                                        selectedConversationKey = null,
+                                        onOpenLeftMenu = openLeftDrawer,
+                                        onSelectConversation = { key ->
+                                            viewModel.markConversationRead(key)
+                                            navController.navigate("detail/${Uri.encode(key)}")
+                                        },
+                                        onOpenExternalChat = { conv ->
+                                            handleOpenExternalChat(conv.conversationKey, conv.source, conv.packageName)
+                                        },
+                                        onToggleChatEnhanced = { conv, enabled ->
+                                            viewModel.setConversationEnhancedEnabled(
+                                                conversationKey = conv.conversationKey,
+                                                senderName = conv.senderName,
+                                                source = conv.source,
+                                                isGroupChat = conv.isGroupChat,
+                                                enabled = enabled,
+                                            )
+                                        },
+                                        onDeleteConversation = { key ->
+                                            viewModel.deleteConversation(key)
+                                            scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
+                                        },
+                                        onFilterChange = viewModel::setFilter,
+                                        onSearchQueryChange = viewModel::setSearchQuery,
+                                        onRequestNotificationAccess = openListenerSettings,
+                                        onRequestPostNotification = requestPostNotifications,
+                                        onTriggerSampleBursts = viewModel::triggerBothTestBursts,
+                                    )
+                                }
 
                             composable(ROUTE_BUBBLE) {
                                 BubbleSettingsScreen(
@@ -722,6 +809,7 @@ fun LinePreviewRoot(
                                         viewModel.purgeExpiredNow()
                                         scope.launch { snackbarHostState.showSnackbar("已清理過期歷史訊息") }
                                     },
+                                    onThemeModeChange = viewModel::setThemeMode,
                                     onRequestNotificationAccess = openListenerSettings,
                                     onRequestPostNotification = requestPostNotifications,
                                     onTriggerLineTestBurst = {
@@ -785,6 +873,10 @@ fun LinePreviewRoot(
                                     enhancedNotificationEnabled = detailEnhanced,
                                     showBackButton = true,
                                     applyBottomNavInsets = false,
+                                    replyActionLabel = viewModel.replyActionFor(conversationKey)?.label,
+                                    onSendDirectReply = { text ->
+                                        viewModel.sendDirectReply(conversationKey, text)
+                                    },
                                     onBack = {
                                         viewModel.clearConversationUnreadHighlight(conversationKey)
                                         navController.popBackStack()
@@ -813,6 +905,40 @@ fun LinePreviewRoot(
                                     },
                                 )
                             }
+                            }
+
+                            // 首次安裝的權限導覽橫幅
+                            val currentOnboardingStep = onboardingStep
+                            if (currentOnboardingStep != null) {
+                                OnboardingGuide(
+                                    step = currentOnboardingStep,
+                                    notificationAccessGranted = uiState.permissionStatus.notificationListenerGranted,
+                                    postNotificationsGranted = uiState.permissionStatus.postNotificationsGranted,
+                                    overlayPermissionGranted = uiState.permissionStatus.overlayPermissionGranted,
+                                    onGrantNotificationAccess = openListenerSettings,
+                                    onGrantPostNotifications = requestPostNotifications,
+                                    onGoToBubbleTab = {
+                                        navController.navigate(ROUTE_BUBBLE) {
+                                            popUpTo(ROUTE_INBOX) { saveState = true }
+                                            launchSingleTop = true
+                                        }
+                                        // 使用者已看過教學步驟 → 前進到最後的權限步驟
+                                        onboardingStep = OnboardingStep.OVERLAY_PERMISSION
+                                    },
+                                    onGrantOverlayPermission = openOverlaySettings,
+                                    onFinish = {
+                                        viewModel.completeOnboarding()
+                                        onboardingStep = null
+                                    },
+                                    onSkip = {
+                                        viewModel.completeOnboarding()
+                                        onboardingStep = null
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(16.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -837,6 +963,7 @@ fun LinePreviewRoot(
                         viewModel.handleInAppBubbleSwipe(dir, action, state)
                     },
                     onTapBubble = viewModel::handleInAppBubbleTap,
+                    onTapMessageText = viewModel::handleInAppBubbleMessageTextTap,
                     onAutoHidden = viewModel::dismissInAppBubble,
                 )
             }

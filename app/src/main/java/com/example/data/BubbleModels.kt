@@ -44,7 +44,7 @@ data class BubblePreferences(
     val separateBubblesPerSender: Boolean = true,
     val tapAction: BubbleSwipeAction = BubbleSwipeAction.OPEN_CHAT,
     val swipeUpAction: BubbleSwipeAction = BubbleSwipeAction.CLOSE_BUBBLE,
-    val swipeDownAction: BubbleSwipeAction = BubbleSwipeAction.OPEN_CHAT,
+    val swipeDownAction: BubbleSwipeAction = BubbleSwipeAction.OPEN_SOURCE_APP,
     val swipeLeftAction: BubbleSwipeAction = BubbleSwipeAction.TOGGLE_MESSAGE_PREVIEW,
     val swipeRightAction: BubbleSwipeAction = BubbleSwipeAction.MARK_READ_AND_DISMISS,
     val lastPositionXDp: Float? = null,

@@ -519,6 +519,11 @@ object NotificationContentExtractor {
                     rawName
                 }
                 if (memberName.isEmpty() || isGroupSelfName(memberName)) continue
+                if (result.containsKey(memberName)) continue
+                // 只採用「成員自己的」Person icon。
+                // 群組聊天的 largeIcon 是群組圖而非成員大頭貼，
+                // 若拿來當 fallback 會讓群內每位成員都顯示同一張群組圖。
+                // 取不到個人頭像時乾脆不存檔，讓 UI 以姓名首字母替代。
                 val personIcon = msg.person?.icon ?: continue
                 val bmp = loadIconCompatBitmap(context, personIcon) ?: continue
                 result[memberName] = bmp
@@ -554,20 +559,10 @@ object NotificationContentExtractor {
                 peopleList?.forEach { person ->
                     val name = person.name?.toString()?.trim()?.let(::stripNotificationCountSuffix).orEmpty()
                     if (name.isEmpty() || isGroupSelfName(name) || result.containsKey(name)) return@forEach
+                    // 同樣只採用成員自己的 icon，不以群組圖替代。
                     val icon = person.icon ?: return@forEach
                     val bmp = loadAndroidIconBitmap(context, icon) ?: return@forEach
                     result[name] = bmp
-                }
-            }
-        }
-
-        // For non-MessagingStyle group notifications, LINE/LINE WORKS often puts the sender's avatar in largeIcon
-        if (messagingStyle == null && result.isEmpty()) {
-            val singleMember = fallbackMemberName?.trim()?.takeIf { it.isNotEmpty() && !isGroupSelfName(it) }
-            if (singleMember != null) {
-                val largeIconBmp = extractLargeIconBitmap(context, notification)
-                if (largeIconBmp != null) {
-                    result[singleMember] = largeIconBmp
                 }
             }
         }
@@ -603,6 +598,7 @@ object NotificationContentExtractor {
                 rawName
             }
             if (memberName.isEmpty() || isGroupSelfName(memberName) || into.containsKey(memberName)) continue
+            // 只採用成員自己的 Person icon；不以群組圖替代（否則每位成員都變成群組圖）。
             val icon = person.icon ?: continue
             val bmp = loadAndroidIconBitmap(context, icon) ?: continue
             into[memberName] = bmp
@@ -715,5 +711,37 @@ object NotificationContentExtractor {
         }
         @Suppress("DEPRECATION")
         return sbn.notification?.sound
+    }
+
+    /**
+     * 從通知的 Action 中找出「直接回覆」動作。
+     *
+     * Android 11 (API 30) 起的通知可內嵌回覆輸入框；
+     * LINE / LINE WORKS 在部分通知中會提供這個動作，
+     * 讓使用者不必切回來源 App 就能直接回覆。
+     */
+    fun extractReplyAction(
+        notification: Notification,
+        sourcePackage: String,
+    ): com.example.data.ReplyAction? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+
+        val actions = notification.actions ?: return null
+        actions.forEach { action ->
+            val remoteInputs = action.remoteInputs ?: return@forEach
+            val replyInput = remoteInputs.firstOrNull { input ->
+                input.allowFreeFormInput
+            } ?: return@forEach
+
+            val replyIntent = action.actionIntent ?: return@forEach
+            val label = action.title?.toString()?.trim().orEmpty()
+
+            return com.example.data.ReplyAction(
+                replyIntent = replyIntent,
+                label = label.ifEmpty { "回覆" },
+                sourcePackage = sourcePackage,
+            )
+        }
+        return null
     }
 }

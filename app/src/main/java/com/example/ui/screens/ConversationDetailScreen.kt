@@ -3,10 +3,13 @@ package com.example.ui.screens
 import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +63,8 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material3.ripple
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -78,12 +83,15 @@ import com.example.data.AvatarStore
 import com.example.data.MessageRecord
 import com.example.data.MessageRepository
 import com.example.ui.components.AttachmentViewerDialog
+import com.example.ui.components.DirectReplyBar
 import com.example.ui.components.MessageAttachmentBubble
+import com.example.ui.components.MessageLinkText
 import com.example.ui.components.SenderAvatar
 import com.example.ui.components.SourceBadge
 import com.example.ui.components.rememberAttachmentFile
 import com.example.ui.theme.LocalBrandColors
 import com.example.ui.theme.MonoTimestampStyle
+import com.example.ui.theme.appSpatialSpec
 import java.text.SimpleDateFormat
 import java.io.File
 import java.util.Calendar
@@ -179,6 +187,8 @@ fun ConversationDetailScreen(
     onDeleteConversation: () -> Unit,
     onOpenExternalChat: (AppSource, String) -> Unit,
     onMessageCopied: () -> Unit,
+    replyActionLabel: String? = null,
+    onSendDirectReply: ((String) -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -240,9 +250,10 @@ fun ConversationDetailScreen(
             .background(canvasColor),
     ) {
         // LINE-style Chatroom Top Bar
+        // 群組頂欄使用不透明底色 + 底部分隔線，避免與聊天畫布的顏色混在一起。
         Surface(
             color = if (isGroup) {
-                brand.groupContainer.copy(alpha = 0.82f)
+                brand.groupContainer
             } else {
                 canvasColor.copy(alpha = 0.94f)
             },
@@ -295,7 +306,8 @@ fun ConversationDetailScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isGroup) {
-                                    brand.groupMessageText
+                                    // 頂欄底色是群組容器（非氣泡底），使用專用的高對比文字色
+                                    brand.detailHeaderTitle
                                 } else {
                                     MaterialTheme.colorScheme.onSurface
                                 },
@@ -313,8 +325,8 @@ fun ConversationDetailScreen(
                         ) {
                             if (isGroup && latest != null) {
                                 Surface(
-                                    color = brand.groupAccent.copy(alpha = 0.16f),
-                                    contentColor = brand.groupSecondaryText,
+                                    color = brand.groupSecondaryContainer,
+                                    contentColor = brand.detailHeaderTitle,
                                     shape = RoundedCornerShape(6.dp),
                                     modifier = Modifier.border(
                                         width = 0.8.dp,
@@ -342,7 +354,7 @@ fun ConversationDetailScreen(
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isGroup) {
-                                    brand.groupSecondaryText
+                                    brand.detailHeaderSecondary
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
@@ -361,7 +373,7 @@ fun ConversationDetailScreen(
                             Text(
                                 text = "增強",
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = if (isGroup) brand.groupSecondaryText else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isGroup) brand.detailHeaderSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Switch(
                                 checked = enhancedNotificationEnabled,
@@ -377,7 +389,7 @@ fun ConversationDetailScreen(
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = stringResource(R.string.cd_delete_conversation),
-                                tint = if (isGroup) brand.groupSecondaryText else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (isGroup) brand.detailHeaderSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -395,16 +407,16 @@ fun ConversationDetailScreen(
                         Icon(
                             imageVector = Icons.Rounded.Groups,
                             contentDescription = null,
-                            tint = brand.groupSecondaryText,
+                            tint = brand.detailHeaderSecondary,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = "群組成員：",
                             style = MaterialTheme.typography.labelSmall,
-                            color = brand.groupSecondaryText,
+                            color = brand.detailHeaderSecondary,
                         )
                         Surface(
-                            color = if (activeMemberFilter == null) brand.groupAccent else brand.groupMessageBubble,
+                            color = if (activeMemberFilter == null) brand.groupAccent else brand.groupSecondaryContainer,
                             contentColor = if (activeMemberFilter == null) Color.White else brand.groupSecondaryText,
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier
@@ -431,7 +443,7 @@ fun ConversationDetailScreen(
                                     ?: avatarBitmaps[MessageRepository.buildConversationKey(it.source, member)]
                             }
                             Surface(
-                                color = if (isMemberSelected) brand.groupAccent else brand.groupMessageBubble,
+                                color = if (isMemberSelected) brand.groupAccent else brand.groupSecondaryContainer,
                                 contentColor = if (isMemberSelected) Color.White else brand.groupSecondaryText,
                                 shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier
@@ -478,8 +490,12 @@ fun ConversationDetailScreen(
                 }
 
                 HorizontalDivider(
-                    thickness = 0.7.dp,
-                    color = if (isGroup) brand.groupBorder else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    thickness = if (isGroup) 1.2.dp else 0.7.dp,
+                    color = if (isGroup) {
+                        brand.groupBorder
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    },
                 )
             }
         }
@@ -553,11 +569,11 @@ fun ConversationDetailScreen(
                     }
 
                     val rowMemberName = msg.subSender?.trim()?.takeIf { it.isNotEmpty() }
+                    // 群組成員優先顯示個人大頭貼；抓不到時「不」退回群組預設圖，
+                    // 而是留空讓 SenderAvatar 改顯示成員名稱首字母，避免所有成員長得一樣。
                     val rowAvatarBitmap = if (isMsgGroup && rowMemberName != null) {
                         avatarBitmaps[AvatarStore.buildMemberAvatarKey(msg.conversationKey, rowMemberName)]
                             ?: avatarBitmaps[MessageRepository.buildConversationKey(msg.source, rowMemberName)]
-                    } else if (!isMsgGroup) {
-                        avatarBitmap
                     } else {
                         avatarBitmap
                     }
@@ -582,6 +598,24 @@ fun ConversationDetailScreen(
                         },
                     )
                 }
+            }
+
+            // Direct Reply Bar (only when the source notification provides a reply action)
+            if (replyActionLabel != null && onSendDirectReply != null) {
+                DirectReplyBar(
+                    accentColor = accent,
+                    replyActionLabel = replyActionLabel,
+                    enabled = true,
+                    onSend = { text ->
+                        val ok = onSendDirectReply(text)
+                        if (!ok) {
+                            onMessageCopied()
+                        }
+                    },
+                    modifier = Modifier.then(
+                        if (applyBottomNavInsets) Modifier.navigationBarsPadding() else Modifier,
+                    ),
+                )
             }
 
             // Bottom CTA Bar to Jump into LINE / LINE WORKS
@@ -664,6 +698,15 @@ private fun LineChatBubbleRow(
     }
     val avatarSlotSize = 36.dp
 
+    // 按壓回饋：氣泡輕微縮放（Material 3 Expressive scale-feedback 規範）
+    val bubbleInteractionSource = remember { MutableInteractionSource() }
+    val bubblePressed by bubbleInteractionSource.collectIsPressedAsState()
+    val bubblePressScale by animateFloatAsState(
+        targetValue = if (bubblePressed) 0.97f else 1f,
+        animationSpec = appSpatialSpec(fast = true),
+        label = "chatBubblePressScale",
+    )
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -708,7 +751,7 @@ private fun LineChatBubbleRow(
                         )
                     }
                     Surface(
-                        color = brand.groupMessageBubble,
+                        color = brand.groupSecondaryContainer,
                         contentColor = brand.groupSecondaryText,
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier
@@ -759,18 +802,29 @@ private fun LineChatBubbleRow(
                     Box(
                         modifier = Modifier
                             .widthIn(max = 264.dp)
-                            .shadow(elevation = 0.8.dp, shape = bubbleShape, clip = false)
+                            .graphicsLayer { scaleX = bubblePressScale; scaleY = bubblePressScale }
+                            .shadow(elevation = 1.2.dp, shape = bubbleShape, clip = false)
                             .clip(bubbleShape)
                             .background(bubbleBackground)
                             .then(
                                 when {
                                     isMsgUnread -> Modifier.border(1.dp, brand.unreadBorder, bubbleShape)
-                                    isGroup -> Modifier.border(0.8.dp, brand.groupBorder, bubbleShape)
-                                    else -> Modifier
+                                    isGroup -> Modifier.border(1.dp, brand.groupBorder, bubbleShape)
+                                    // 個人氣泡也加上淡綠邊框，讓白色氣泡在淡綠畫布上清晰可辨
+                                    else -> Modifier.border(
+                                        0.8.dp,
+                                        brand.groupBorder.copy(alpha = 0.5f),
+                                        bubbleShape,
+                                    )
                                 },
                             )
                             .combinedClickable(
-                                onClick = onCopy,
+                                interactionSource = bubbleInteractionSource,
+                                indication = ripple(),
+                                // 點擊處理交由內層 MessageLinkText 統一負責
+                                //（點連結開瀏覽器、點其餘或長按皆複製），
+                                // 外層不攔截，避免兩層手勢互相搶奪。
+                                onClick = {},
                                 onLongClick = onCopy,
                             )
                             .padding(
@@ -790,24 +844,30 @@ private fun LineChatBubbleRow(
                                     modifier = Modifier.testTag("chat_attachment_${msg.id}"),
                                 )
                                 if (!hidesPlaceholderText && msg.messageText.isNotBlank()) {
-                                    Text(
+                                    MessageLinkText(
                                         text = msg.messageText,
                                         style = MaterialTheme.typography.bodyLarge.copy(
                                             fontSize = 15.sp,
                                             lineHeight = 21.sp,
                                         ),
                                         color = bubbleTextColor,
+                                        linkColor = brand.linkText,
+                                        onCopyText = onCopy,
+                                        modifier = Modifier.testTag("chat_bubble_text_${msg.id}"),
                                     )
                                 }
                             }
                         } else {
-                            Text(
+                            MessageLinkText(
                                 text = msg.messageText,
                                 style = MaterialTheme.typography.bodyLarge.copy(
                                     fontSize = 15.sp,
                                     lineHeight = 21.sp,
                                 ),
                                 color = bubbleTextColor,
+                                linkColor = brand.linkText,
+                                onCopyText = onCopy,
+                                modifier = Modifier.testTag("chat_bubble_text_${msg.id}"),
                             )
                         }
                     }

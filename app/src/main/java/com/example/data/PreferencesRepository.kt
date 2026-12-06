@@ -25,6 +25,25 @@ enum class ReplaceSoundMode {
     }
 }
 
+/**
+ * App 主題模式。
+ *
+ * - [SYSTEM]：跟隨系統的深色模式設定（Android「設定 → 顯示 → 深色模式」）。
+ * - [LIGHT]：固定使用淺色主題，不受系統設定影響。
+ * - [DARK]：固定使用深色主題，不受系統設定影響。
+ */
+enum class ThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK;
+
+    companion object {
+        fun fromName(name: String?): ThemeMode {
+            return entries.firstOrNull { it.name == name } ?: SYSTEM
+        }
+    }
+}
+
 data class UserPreferences(
     val masterEnabled: Boolean = true,
     val captureLineEnabled: Boolean = true,
@@ -40,6 +59,8 @@ data class UserPreferences(
     val capturedLineSoundUri: String? = null,
     val capturedWorksSoundUri: String? = null,
     val historyRetentionHours: Int = 0,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val onboardingCompleted: Boolean = false,
     val bubble: BubblePreferences = BubblePreferences(),
 )
 
@@ -60,6 +81,8 @@ class PreferencesRepository(private val context: Context) {
         val CAPTURED_LINE_SOUND_URI = stringPreferencesKey("captured_line_sound_uri")
         val CAPTURED_WORKS_SOUND_URI = stringPreferencesKey("captured_works_sound_uri")
         val HISTORY_RETENTION_HOURS = intPreferencesKey("history_retention_hours")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
 
         val BUBBLE_ENABLED = booleanPreferencesKey("bubble_enabled")
         val BUBBLE_SHOW_MESSAGE = booleanPreferencesKey("bubble_show_message")
@@ -106,6 +129,8 @@ class PreferencesRepository(private val context: Context) {
             capturedLineSoundUri = prefs[Keys.CAPTURED_LINE_SOUND_URI]?.takeIf { it.isNotBlank() },
             capturedWorksSoundUri = prefs[Keys.CAPTURED_WORKS_SOUND_URI]?.takeIf { it.isNotBlank() },
             historyRetentionHours = (prefs[Keys.HISTORY_RETENTION_HOURS] ?: 0).coerceIn(0, 8760),
+            themeMode = ThemeMode.fromName(prefs[Keys.THEME_MODE]),
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             bubble = BubblePreferences(
                 bubbleEnabled = prefs[Keys.BUBBLE_ENABLED] ?: true,
                 showMessageContent = prefs[Keys.BUBBLE_SHOW_MESSAGE] ?: true,
@@ -122,7 +147,7 @@ class PreferencesRepository(private val context: Context) {
                 separateBubblesPerSender = prefs[Keys.BUBBLE_SEPARATE_PER_SENDER] ?: true,
                 tapAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_TAP_ACTION], BubbleSwipeAction.OPEN_CHAT),
                 swipeUpAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_SWIPE_UP], BubbleSwipeAction.CLOSE_BUBBLE),
-                swipeDownAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_SWIPE_DOWN], BubbleSwipeAction.OPEN_CHAT),
+                swipeDownAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_SWIPE_DOWN], BubbleSwipeAction.OPEN_SOURCE_APP),
                 swipeLeftAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_SWIPE_LEFT], BubbleSwipeAction.TOGGLE_MESSAGE_PREVIEW),
                 swipeRightAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_SWIPE_RIGHT], BubbleSwipeAction.MARK_READ_AND_DISMISS),
                 lastPositionXDp = prefs[Keys.BUBBLE_LAST_POS_X_DP],
@@ -194,6 +219,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setHistoryRetentionHours(hours: Int) {
         context.settingsDataStore.edit { it[Keys.HISTORY_RETENTION_HOURS] = hours.coerceIn(0, 8760) }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.settingsDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.settingsDataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
     }
 
     suspend fun setBubbleEnabled(enabled: Boolean) {
