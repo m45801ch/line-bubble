@@ -324,8 +324,18 @@ fun InteractiveFloatingBubble(
 
     if (state.isEdgeDocked) {
         val dockedSizeDp = preferences.dockedSizeDp.coerceIn(32, 80)
+        // 貼邊時讓圓形「一半」滑出螢幕邊界。
+        //
+        // 外層容器必須完整容納圓形（寬度 = 圓形直徑），否則圓形未貼邊的那一側
+        // 會被容器裁切成直邊。改為以「位置偏移」把圓形推出畫面外，
+        // 視覺上仍是貼在邊緣的半圓，但圓形本身完整不被裁切。
         val visibleWidthDp = (dockedSizeDp * 0.62f).roundToInt().coerceIn(20, 52)
-        val dockX = if (state.dockedRightEdge) (maxContainerWidthDp - visibleWidthDp).coerceAtLeast(0f) else 0f
+        val hiddenWidthDp = dockedSizeDp - visibleWidthDp
+        val dockX = if (state.dockedRightEdge) {
+            (maxContainerWidthDp - visibleWidthDp).coerceAtLeast(0f)
+        } else {
+            0f
+        }
         val dockY = clampedY.coerceIn(0f, (maxContainerHeightDp - dockedSizeDp).coerceAtLeast(0f))
 
         Box(
@@ -336,17 +346,18 @@ fun InteractiveFloatingBubble(
                         with(density) { dockY.dp.toPx() }.roundToInt(),
                     )
                 }
-                .width(visibleWidthDp.dp)
+                // 容器寬度足夠容納整個圓形，避免未貼邊那一側被裁切
+                .width(dockedSizeDp.dp)
                 .height(dockedSizeDp.dp)
                 .alpha(animatedAlpha)
-                .clipToBounds()
                 .clickable(onClick = onTapEdgeHandle)
                 .testTag("edge_dock_handle"),
         ) {
             Box(
                 modifier = Modifier
                     .requiredSize(dockedSizeDp.dp)
-                    .align(if (state.dockedRightEdge) Alignment.CenterStart else Alignment.CenterEnd)
+                    // 靠邊貼齊：靠右邊時圓形右緣與螢幕右緣對齊並向右溢出
+                    .align(if (state.dockedRightEdge) Alignment.CenterEnd else Alignment.CenterStart)
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
@@ -396,6 +407,7 @@ fun InteractiveFloatingBubble(
                 val dotSizeDp = (dockedSizeDp * 0.22f).coerceIn(8f, 13f).dp
                 Box(
                     modifier = Modifier
+                        // 圓點對齊在「露出螢幕內」的那一側（靠右邊時靠左，靠左邊時靠右）
                         .align(if (state.dockedRightEdge) Alignment.TopStart else Alignment.TopEnd)
                         .padding(
                             start = if (state.dockedRightEdge) 3.dp else 0.dp,

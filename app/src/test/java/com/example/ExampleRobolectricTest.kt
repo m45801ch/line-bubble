@@ -2447,10 +2447,12 @@ class ExampleRobolectricTest {
     }
 
     /**
-     * 聊天記錄頂欄的「增強」開關應存在且可互動（使用縮小版樣式）。
+     * 聊天記錄頂欄不再提供「增強」開關（已統一至左側選單的個別聊天控制頁）。
+     *
+     * 當增強通知為關閉狀態時，頂欄僅顯示唯讀的狀態提示。
      */
     @Test
-    fun detailEnhancedToggleUsesCompactSwitch() {
+    fun detailHeaderHasNoDuplicateEnhancedSwitch() {
         val convKey = "LINE:王小明"
         val messages = listOf(
             MessageRecord(
@@ -2483,7 +2485,51 @@ class ExampleRobolectricTest {
             }
         }
 
-        composeRule.onNodeWithTag("detail_enhanced_toggle").assertExists()
+        // 頂欄不應再有「增強」開關（設定已統一至個別聊天控制頁）
+        composeRule.onNodeWithTag("detail_enhanced_toggle").assertDoesNotExist()
+        // 刪除按鈕仍應存在
+        composeRule.onNodeWithTag("detail_delete_button").assertExists()
+    }
+
+    /**
+     * 增強通知關閉時，頂欄顯示唯讀的狀態提示。
+     */
+    @Test
+    fun detailHeaderShowsEnhancedOffBadgeWhenDisabled() {
+        val convKey = "LINE:王小明"
+        val messages = listOf(
+            MessageRecord(
+                id = 1L,
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                senderName = "王小明",
+                subSender = null,
+                messageText = "早安",
+                packageName = AppSource.LINE.primaryPackageName,
+                timestamp = 10_000L,
+                isRead = true,
+                isGroupChat = false,
+            ),
+        )
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                ConversationDetailScreen(
+                    messages = messages,
+                    enhancedNotificationEnabled = false,
+                    showBackButton = true,
+                    applyBottomNavInsets = false,
+                    onBack = {},
+                    onToggleEnhancedNotification = {},
+                    onDeleteConversation = {},
+                    onOpenExternalChat = { _, _ -> },
+                    onMessageCopied = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("detail_enhanced_off_badge").assertExists()
+        composeRule.onNodeWithTag("detail_enhanced_toggle").assertDoesNotExist()
     }
 
     /**

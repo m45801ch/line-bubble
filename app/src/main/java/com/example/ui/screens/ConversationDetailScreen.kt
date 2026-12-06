@@ -366,22 +366,24 @@ fun ConversationDetailScreen(
                     }
 
                     if (latest != null) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(0.dp),
-                            modifier = Modifier.padding(start = 4.dp),
-                        ) {
-                            Text(
-                                text = "增強",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = if (isGroup) brand.detailHeaderSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            // 使用縮小版開關，避免佔用過多頂欄空間
-                            CompactSwitch(
-                                checked = enhancedNotificationEnabled,
-                                onCheckedChange = onToggleEnhancedNotification,
-                                testTag = "detail_enhanced_toggle",
-                            )
+                        // 「增強通知」開關已統一至左側選單的「個別聊天控制」頁，
+                        // 此處僅顯示目前狀態（唯讀），不再重複提供設定入口。
+                        if (!enhancedNotificationEnabled) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .padding(start = 4.dp)
+                                    .testTag("detail_enhanced_off_badge"),
+                            ) {
+                                Text(
+                                    text = "增強已關閉",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
                         }
 
                         IconButton(

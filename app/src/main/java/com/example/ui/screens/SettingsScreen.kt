@@ -84,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.MainUiState
+import com.example.ui.components.CompactSwitch
 import com.example.ui.components.HelpIconButton
 import com.example.ui.components.SettingsCard
 import com.example.ui.components.SettingsDropdown
@@ -724,10 +725,10 @@ fun SettingsScreen(
                         description = "在系統通知列產生可下拉逐則閱讀的預覽卡片。",
                         testTag = "help_stacked_notification",
                     )
-                    Switch(
+                    CompactSwitch(
                         checked = uiState.preferences.showStackedNotificationEnabled,
                         onCheckedChange = onToggleStackedNotification,
-                        modifier = Modifier.testTag("switch_stacked_notification"),
+                        testTag = "switch_stacked_notification",
                     )
                 }
 
@@ -750,11 +751,11 @@ fun SettingsScreen(
                         description = "保留原版 LINE 通知時建議開啟：由原版 LINE 發出提示音，本預覽通知不重複響鈴震動。若同時開啟「保留」與「替換」原始通知，本預覽強制維持靜音；若僅開啟「替換」，提示音改由下方「原始通知選項」控制。",
                         testTag = "help_quiet_preview",
                     )
-                    Switch(
+                    CompactSwitch(
                         checked = uiState.preferences.quietPreviewEnabled,
                         enabled = !uiState.preferences.replaceOriginalNotification,
                         onCheckedChange = onToggleQuietPreview,
-                        modifier = Modifier.testTag("switch_quiet_preview"),
+                        testTag = "switch_quiet_preview",
                     )
                 }
             }
@@ -860,10 +861,10 @@ fun SettingsScreen(
                             description = "由於已取代並移除原版 LINE 通知，開啟此項可由本 App 發出新訊息提示音（點擊此項目或下方音效按鈕可替換系統通知音／沿用 LINE 原音）。",
                             testTag = "help_replace_with_sound",
                         )
-                        Switch(
+                        CompactSwitch(
                             checked = uiState.preferences.replaceWithSoundEnabled,
                             onCheckedChange = onToggleReplaceWithSound,
-                            modifier = Modifier.testTag("switch_replace_with_sound"),
+                            testTag = "switch_replace_with_sound",
                         )
                     }
 
@@ -1121,11 +1122,11 @@ private fun SourceSwitchRow(
             description = helpDescription,
             testTag = "help_$testTag",
         )
-        Switch(
+        CompactSwitch(
             checked = checked,
             enabled = enabled,
             onCheckedChange = { if (enabled) onCheckedChange(it) },
-            modifier = Modifier.testTag(testTag),
+            testTag = testTag,
         )
     }
 }
@@ -1212,10 +1213,10 @@ private fun OriginalNotificationSwitchRow(
             description = description,
             testTag = "help_$testTag",
         )
-        Switch(
+        CompactSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag),
+            testTag = testTag,
         )
     }
 }

@@ -705,7 +705,10 @@ class BubbleOverlayView(
 
         fun desiredWidthPx(): Int {
             val diameterPx = dockedSizeDp * density
-            return (diameterPx * 0.62f + edgePadPx).toInt().coerceAtLeast((22 * density).toInt())
+            // 視窗寬度必須完整容納圓形（直徑 + 邊框），否則圓形未貼邊的那一側
+            // 會被 View 邊界裁掉。改為以圓形中心位置偏移來達成「貼邊」效果。
+            val full = diameterPx + ringPaint.strokeWidth + edgePadPx * 2f
+            return full.toInt().coerceAtLeast((32 * density).toInt())
         }
 
         fun desiredHeightPx(): Int {
@@ -725,11 +728,13 @@ class BubbleOverlayView(
             if (radius <= 0f) return
 
             val cy = height / 2f
-            // Position the circle center so ~38% extends past the screen-edge side and is clipped cleanly
+            // 圓形中心：靠右邊時圓心置於視窗右緣往內半徑處，
+            // 讓圓形的右側弧線貼齊螢幕邊界；靠左邊時對稱處理。
+            // 視窗本身完整容納圓形，因此未貼邊那一側的圓弧不會被裁切。
             val cx = if (dockRight) {
-                edgePadPx + strokeHalf + radius
-            } else {
                 width - edgePadPx - strokeHalf - radius
+            } else {
+                edgePadPx + strokeHalf + radius
             }
 
             val accent = when {
@@ -775,12 +780,13 @@ class BubbleOverlayView(
 
             if (unreadCount > 0) {
                 val dotR = (radius * 0.22f).coerceIn(4f * density, 6.5f * density)
+                // 圓點放在「露出螢幕內」的那一側（靠右邊時靠左，靠左邊時靠右）
                 val dotCx = if (dockRight) {
-                    (edgePadPx + dotR + 2f * density).coerceAtMost(width - dotR - 2f * density)
+                    (cx - radius + dotR + 2f * density).coerceAtLeast(dotR + 2f * density)
                 } else {
-                    (width - edgePadPx - dotR - 2f * density).coerceAtLeast(dotR + 2f * density)
+                    (cx + radius - dotR - 2f * density).coerceAtMost(width - dotR - 2f * density)
                 }
-                val dotCy = (edgePadPx + dotR + 2f * density).coerceAtMost(height - dotR - 2f * density)
+                val dotCy = (cy - radius + dotR + 2f * density).coerceAtLeast(dotR + 2f * density)
                 canvas.drawCircle(dotCx, dotCy, dotR + 1.4f * density, dotBorderPaint)
                 canvas.drawCircle(dotCx, dotCy, dotR, badgePaint)
             }

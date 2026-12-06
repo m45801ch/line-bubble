@@ -71,6 +71,7 @@ import com.example.data.BubblePreferences
 import com.example.data.BubbleSwipeAction
 import com.example.data.SwipeDirection
 import com.example.service.ActiveBubbleState
+import com.example.ui.components.CompactSwitch
 import com.example.ui.components.HelpIconButton
 import com.example.ui.components.InteractiveFloatingBubble
 import com.example.ui.components.ThreeDotsMenuButton
@@ -515,10 +516,10 @@ fun BubbleSettingsScreen(
                         description = "顯示傳送人預設大頭貼與來源標記；來自同一群組的訊息會自動集中在同一個群組小氣泡中。",
                         testTag = "help_bubble_enabled",
                     )
-                    Switch(
+                    CompactSwitch(
                         checked = bubblePrefs.bubbleEnabled,
                         onCheckedChange = onToggleBubbleEnabled,
-                        modifier = Modifier.testTag("switch_bubble_enabled"),
+                        testTag = "switch_bubble_enabled",
                     )
                 }
 
@@ -541,13 +542,13 @@ fun BubbleSettingsScreen(
                         description = "關閉後氣泡僅顯示大頭貼與未讀數，保護旁人窺視隱私。",
                         testTag = "help_show_message_content",
                     )
-                    Switch(
+                    CompactSwitch(
                         checked = bubblePrefs.showMessageContent,
                         onCheckedChange = {
                             sandboxShowOverride = null
                             onToggleShowMessageContent(it)
                         },
-                        modifier = Modifier.testTag("switch_bubble_show_message"),
+                        testTag = "switch_bubble_show_message",
                     )
                 }
 
@@ -586,10 +587,10 @@ fun BubbleSettingsScreen(
                         description = "開啟時每位個人聯絡人或每個群組會各自擁有獨立氣泡（同一群組的所有成員訊息會集中在該群組的單一小氣泡上）；關閉時所有新進訊息共用單一氣泡並依序替換更新。",
                         testTag = "help_separate_per_sender",
                     )
-                    Switch(
+                    CompactSwitch(
                         checked = bubblePrefs.separateBubblesPerSender,
                         onCheckedChange = onToggleSeparatePerSender,
-                        modifier = Modifier.testTag("switch_separate_bubbles_per_sender"),
+                        testTag = "switch_separate_bubbles_per_sender",
                     )
                 }
             }
@@ -710,10 +711,10 @@ fun BubbleSettingsScreen(
                         description = "開啟後閒置一段時間會以原本大頭貼切邊收合到手機左右邊緣，點擊即可呼出。",
                         testTag = "help_edge_dock",
                     )
-                    Switch(
+                    CompactSwitch(
                         checked = bubblePrefs.edgeDockEnabled,
                         onCheckedChange = onToggleEdgeDockEnabled,
-                        modifier = Modifier.testTag("switch_edge_dock_enabled"),
+                        testTag = "switch_edge_dock_enabled",
                     )
                 }
 
@@ -1193,6 +1194,8 @@ private fun DurationPickerDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    // 三個輸入欄位以 weight 平均分配，並移除重複的 suffix（「小時」label 已足夠），
+                    // 避免 OutlinedTextField 的最小寬度導致整列溢出對話框與螢幕邊界。
                     OutlinedTextField(
                         value = hoursText,
                         onValueChange = { raw ->
@@ -1205,9 +1208,9 @@ private fun DurationPickerDialog(
                             }
                         },
                         label = { Text("小時") },
-                        suffix = { Text("時") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("duration_hours_input"),
@@ -1225,9 +1228,9 @@ private fun DurationPickerDialog(
                         },
                         enabled = parsedHours == 0,
                         label = { Text("分鐘") },
-                        suffix = { Text("分") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("duration_minutes_input"),
@@ -1245,9 +1248,9 @@ private fun DurationPickerDialog(
                         },
                         enabled = parsedHours == 0,
                         label = { Text("秒") },
-                        suffix = { Text("秒") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("duration_seconds_input"),
