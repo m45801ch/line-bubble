@@ -261,7 +261,9 @@ class FloatingBubbleOverlayController(
                 baseState.copy(
                     offsetXDp = preserved.offsetXDp,
                     offsetYDp = preserved.offsetYDp,
-                    isEdgeDocked = false,
+                    // 保留既有的貼邊狀態：氣泡已貼邊時，新訊息到達仍應維持沒入邊緣的效果。
+                    isEdgeDocked = preserved.isEdgeDocked,
+                    dockedRightEdge = preserved.dockedRightEdge,
                 )
             } else {
                 baseState.copy(offsetXDp = savedX, offsetYDp = savedY)
@@ -275,7 +277,9 @@ class FloatingBubbleOverlayController(
             current[existingIndex] = baseState.copy(
                 offsetXDp = prev.offsetXDp,
                 offsetYDp = prev.offsetYDp,
-                isEdgeDocked = false,
+                // 保留既有的貼邊狀態：氣泡已貼邊時，新訊息到達仍應維持沒入邊緣的效果。
+                isEdgeDocked = prev.isEdgeDocked,
+                dockedRightEdge = prev.dockedRightEdge,
                 showMessageOverride = prev.showMessageOverride,
             )
         } else {
@@ -367,27 +371,36 @@ class FloatingBubbleOverlayController(
         val existing = activeSystemOverlays[conversationKey]
         if (existing != null) {
             if (existing.view.isAttachedToWindow) {
+                val wasEdgeDocked = existing.state.isEdgeDocked
+                val dockedRight = existing.state.dockedRightEdge
                 existing.state = baseState.copy(
-                    isEdgeDocked = false,
+                    // 保留既有的貼邊狀態：氣泡已貼邊時，新訊息到達仍應維持沒入邊緣的效果。
+                    isEdgeDocked = wasEdgeDocked,
+                    dockedRightEdge = dockedRight,
                     isMessageAutoHidden = false,
                     showMessageOnLeft = existing.state.showMessageOnLeft,
                 )
                 existing.view.visibility = View.VISIBLE
                 existing.view.bind(existing.state, prefs)
-                applyAvatarPositionAndMeasure(
-                    managed = existing,
-                    targetAvatarX = existing.savedPreDockAvatarX,
-                    targetAvatarY = existing.savedPreDockY,
-                    prefs = prefs,
-                    hostContext = hostContext,
-                )
-                existing.dragBaseAvatarX = existing.avatarX
-                existing.dragBaseY = existing.avatarY
-                existing.dragBaseWindowX = existing.layoutParams.x
-                existing.dragBaseWindowY = existing.layoutParams.y
-                try {
-                    wm.updateViewLayout(existing.view, existing.layoutParams)
-                } catch (_: Exception) {
+                if (wasEdgeDocked) {
+                    // 已貼邊：重新套用貼邊位置，維持圓形一半沒入螢幕邊緣
+                    dockSystemBubbleToNearestEdge(existing, keepExistingSide = true)
+                } else {
+                    applyAvatarPositionAndMeasure(
+                        managed = existing,
+                        targetAvatarX = existing.savedPreDockAvatarX,
+                        targetAvatarY = existing.savedPreDockY,
+                        prefs = prefs,
+                        hostContext = hostContext,
+                    )
+                    existing.dragBaseAvatarX = existing.avatarX
+                    existing.dragBaseY = existing.avatarY
+                    existing.dragBaseWindowX = existing.layoutParams.x
+                    existing.dragBaseWindowY = existing.layoutParams.y
+                    try {
+                        wm.updateViewLayout(existing.view, existing.layoutParams)
+                    } catch (_: Exception) {
+                    }
                 }
                 animateInAndScheduleTimers(existing, prefs)
                 return
@@ -666,7 +679,16 @@ class FloatingBubbleOverlayController(
         managed.hideRunnable = null
     }
 
-    private fun dockSystemBubbleToNearestEdge(managed: ManagedOverlayBubble) {
+    /**
+     * 將氣泡貼齊螢幕邊緣，讓圓形的一半沒入螢幕外。
+     *
+     * @param keepExistingSide 為 true 時保留既有的貼邊方向與還原位置
+     *                          （用於新訊息到達時維持既有的貼邊狀態）。
+     */
+    private fun dockSystemBubbleToNearestEdge(
+        managed: ManagedOverlayBubble,
+        keepExistingSide: Boolean = false,
+    ) {
         val wm = windowManager ?: return
         val hostCtx = overlayContext ?: context
         val screenW = hostCtx.resources.displayMetrics.widthPixels
@@ -674,10 +696,16 @@ class FloatingBubbleOverlayController(
         val density = hostCtx.resources.displayMetrics.density
         val avatarSizePx = (activePrefs.bubbleSizeDp.coerceIn(44, 88) * density).toInt()
 
-        managed.savedPreDockAvatarX = managed.avatarX
-        managed.savedPreDockY = managed.avatarY
+        if (!keepExistingSide) {
+            managed.savedPreDockAvatarX = managed.avatarX
+            managed.savedPreDockY = managed.avatarY
+        }
 
-        val dockRight = (managed.avatarX + avatarSizePx / 2) > (screenW / 2)
+        val dockRight = if (keepExistingSide) {
+            managed.state.dockedRightEdge
+        } else {
+            (managed.avatarX + avatarSizePx / 2) > (screenW / 2)
+        }
         managed.state = managed.state.copy(isEdgeDocked = true, dockedRightEdge = dockRight)
         managed.view.bind(managed.state, activePrefs)
         managed.view.measure(

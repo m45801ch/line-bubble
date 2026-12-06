@@ -2563,6 +2563,82 @@ class ExampleRobolectricTest {
     }
 
     /**
+     * 氣泡已貼邊時，新訊息到達後必須「維持」貼邊狀態，
+     * 否則圓形會跳回螢幕內、失去沒入邊緣的效果。
+     */
+    @Test
+    fun edgeDockedBubbleKeepsDockedStateWhenNewMessageArrives() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+        val pendingIntentStore = PendingIntentStore()
+        val previewManager = PreviewNotificationManager(
+            context = context,
+            messageRepository = repository,
+            pendingIntentStore = pendingIntentStore,
+            avatarStore = AvatarStore(),
+        )
+        val controller = FloatingBubbleOverlayController(
+            context = context,
+            messageRepository = repository,
+            preferencesRepository = prefsRepo,
+            pendingIntentStore = pendingIntentStore,
+            previewNotificationManager = previewManager,
+            avatarStore = AvatarStore(),
+        )
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "王小明")
+
+        // 先寫入一則訊息，氣泡才有內容可顯示
+        repository.recordIncomingBatch(
+            key,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "王小明",
+                    messageText = "早安",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = System.currentTimeMillis(),
+                ),
+            ),
+        )
+
+        controller.showBubbleForConversationNow(key)
+        val initial = controller.inAppBubbles.value.firstOrNull()
+        assertNotNull("應產生氣泡", initial)
+
+        // 模擬氣泡已貼到右邊邊緣
+        controller.handleInAppEdgeDock(key, dockRight = true)
+        val docked = controller.inAppBubbles.value.firstOrNull()
+        assertNotNull("應有氣泡", docked)
+        assertTrue("氣泡應為貼邊狀態", docked!!.isEdgeDocked)
+        assertTrue("應貼在右邊", docked.dockedRightEdge)
+
+        // 新訊息到達
+        repository.recordIncomingBatch(
+            key,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "王小明",
+                    messageText = "在嗎？",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = System.currentTimeMillis(),
+                ),
+            ),
+        )
+        controller.showBubbleForConversationNow(key)
+
+        val afterMessage = controller.inAppBubbles.value.firstOrNull()
+        assertNotNull("應仍有氣泡", afterMessage)
+        assertTrue(
+            "新訊息到達後應維持貼邊狀態",
+            afterMessage!!.isEdgeDocked,
+        )
+        assertTrue(
+            "貼邊方向應維持在右邊",
+            afterMessage.dockedRightEdge,
+        )
+    }
+
+    /**
      * 依 WCAG 2.x 相對亮度公式計算兩個不透明色的對比度。
      */
     private fun contrastRatio(
