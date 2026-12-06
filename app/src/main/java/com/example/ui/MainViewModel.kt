@@ -83,6 +83,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         purgeExpiredMessagesFromPrefs()
+        viewModelScope.launch {
+            messageRepository.pruneOrphanAttachments()
+        }
     }
 
     val uiState: StateFlow<MainUiState> = combine(

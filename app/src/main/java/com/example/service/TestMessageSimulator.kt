@@ -1,6 +1,12 @@
 package com.example.service
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import com.example.data.AppSource
+import com.example.data.AttachmentKind
+import com.example.data.IncomingAttachment
 import com.example.data.IncomingMessagePayload
 import com.example.data.MessageRepository
 import com.example.data.PreferencesRepository
@@ -40,8 +46,21 @@ class TestMessageSimulator(
                 senderName = sender,
                 messageText = "我穿藍色外套。",
                 packageName = source.primaryPackageName,
+                timestamp = now - 2_000L,
+                isGroupChat = false,
+            ),
+            IncomingMessagePayload(
+                source = source,
+                senderName = sender,
+                messageText = "照片",
+                packageName = source.primaryPackageName,
                 timestamp = now,
                 isGroupChat = false,
+                attachment = IncomingAttachment(
+                    bitmap = buildSamplePhoto(),
+                    mimeType = "image/jpeg",
+                    kind = AttachmentKind.PHOTO,
+                ),
             ),
         )
 
@@ -149,5 +168,21 @@ class TestMessageSimulator(
     suspend fun sendMultiSenderBubbleTest() {
         sendLineWorksSampleBurst(triggerBubble = true)
         sendStationSampleBurst(triggerBubble = true)
+    }
+
+    private fun buildSamplePhoto(): Bitmap {
+        val bitmap = Bitmap.createBitmap(960, 640, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.rgb(230, 241, 255))
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(66, 133, 244)
+        }
+        canvas.drawCircle(180f, 200f, 90f, paint)
+        paint.color = Color.rgb(15, 157, 88)
+        canvas.drawRect(320f, 100f, 820f, 300f, paint)
+        paint.color = Color.rgb(50, 50, 50)
+        paint.textSize = 56f
+        canvas.drawText("測試照片", 360f, 500f, paint)
+        return bitmap
     }
 }

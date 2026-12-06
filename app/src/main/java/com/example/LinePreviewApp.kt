@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import com.example.data.AppDatabase
+import com.example.data.AttachmentStore
 import com.example.data.AvatarStore
 import com.example.data.MessageRepository
 import com.example.data.PendingIntentStore
@@ -16,12 +17,14 @@ class LinePreviewApp : Application() {
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
     val pendingIntentStore: PendingIntentStore by lazy { PendingIntentStore() }
     val avatarStore: AvatarStore by lazy { AvatarStore(File(filesDir, "avatars")) }
+    val attachmentStore: AttachmentStore by lazy { AttachmentStore(this, File(filesDir, "attachments")) }
     val preferencesRepository: PreferencesRepository by lazy { PreferencesRepository(this) }
     val messageRepository: MessageRepository by lazy {
         MessageRepository(
             messageDao = database.messageDao(),
             chatControlDao = database.chatControlDao(),
             pendingIntentStore = pendingIntentStore,
+            attachmentStore = attachmentStore,
         )
     }
     val previewNotificationManager: PreviewNotificationManager by lazy {
