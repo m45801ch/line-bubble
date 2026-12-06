@@ -687,7 +687,15 @@ class FloatingBubbleOverlayController(
         val dockW = managed.view.measuredWidth
         val dockH = managed.view.measuredHeight
 
-        managed.layoutParams.x = if (dockRight) (screenW - dockW).coerceAtLeast(0) else 0
+        // 貼邊時讓圓形「一半」沒入螢幕邊界：
+        // 視窗完整容納圓形（避免未貼邊那一側被裁切），
+        // 再把視窗往螢幕外推，讓圓形中心落在螢幕邊緣上。
+        val radiusPx = dockW / 2
+        managed.layoutParams.x = if (dockRight) {
+            (screenW - radiusPx).coerceAtLeast(0)
+        } else {
+            (-radiusPx).coerceAtMost(0)
+        }
         managed.layoutParams.y = managed.savedPreDockY.coerceIn(0, (screenH - dockH).coerceAtLeast(0))
         managed.view.alpha = (activePrefs.dockedOpacityPercent / 100f).coerceIn(0.15f, 1f)
         try {

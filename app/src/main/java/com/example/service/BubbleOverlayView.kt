@@ -706,14 +706,14 @@ class BubbleOverlayView(
         fun desiredWidthPx(): Int {
             val diameterPx = dockedSizeDp * density
             // 視窗寬度必須完整容納圓形（直徑 + 邊框），否則圓形未貼邊的那一側
-            // 會被 View 邊界裁掉。改為以圓形中心位置偏移來達成「貼邊」效果。
-            val full = diameterPx + ringPaint.strokeWidth + edgePadPx * 2f
+            // 會被 View 邊界裁掉。圓形繪製於視窗中央，因此視窗寬度取圓形外徑即可。
+            val full = diameterPx + ringPaint.strokeWidth
             return full.toInt().coerceAtLeast((32 * density).toInt())
         }
 
         fun desiredHeightPx(): Int {
             val diameterPx = dockedSizeDp * density
-            return (diameterPx + edgePadPx * 2f).toInt().coerceAtLeast((36 * density).toInt())
+            return (diameterPx + ringPaint.strokeWidth).toInt().coerceAtLeast((36 * density).toInt())
         }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -728,14 +728,10 @@ class BubbleOverlayView(
             if (radius <= 0f) return
 
             val cy = height / 2f
-            // 圓形中心：靠右邊時圓心置於視窗右緣往內半徑處，
-            // 讓圓形的右側弧線貼齊螢幕邊界；靠左邊時對稱處理。
-            // 視窗本身完整容納圓形，因此未貼邊那一側的圓弧不會被裁切。
-            val cx = if (dockRight) {
-                width - edgePadPx - strokeHalf - radius
-            } else {
-                edgePadPx + strokeHalf + radius
-            }
+            // 圓形中心置於視窗中央：視窗本身已往螢幕外偏移半個圓形，
+            // 因此圓心恰好落在螢幕邊緣上，圓形的一半沒入螢幕外，
+            // 而未貼邊那一側的圓弧因視窗完整容納圓形而不會被裁切。
+            val cx = width / 2f
 
             val accent = when {
                 isGroupChat -> 0xFF7C3AED.toInt()

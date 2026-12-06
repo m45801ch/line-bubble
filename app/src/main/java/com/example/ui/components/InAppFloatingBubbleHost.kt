@@ -324,17 +324,18 @@ fun InteractiveFloatingBubble(
 
     if (state.isEdgeDocked) {
         val dockedSizeDp = preferences.dockedSizeDp.coerceIn(32, 80)
-        // 貼邊時讓圓形「一半」滑出螢幕邊界。
+        // 貼邊時讓圓形「一半」沒入螢幕邊界。
         //
-        // 外層容器必須完整容納圓形（寬度 = 圓形直徑），否則圓形未貼邊的那一側
-        // 會被容器裁切成直邊。改為以「位置偏移」把圓形推出畫面外，
-        // 視覺上仍是貼在邊緣的半圓，但圓形本身完整不被裁切。
-        val visibleWidthDp = (dockedSizeDp * 0.62f).roundToInt().coerceIn(20, 52)
-        val hiddenWidthDp = dockedSizeDp - visibleWidthDp
+        // 外層容器完整容納圓形（避免未貼邊那一側的圓弧被容器裁成直邊），
+        // 再以「位置偏移」把整個容器往螢幕外推，讓圓形的一半滑出畫面。
+        // 靠右邊時容器右緣對齊螢幕右緣並向右溢出；靠左邊時對稱處理。
+        val radiusDp = dockedSizeDp / 2f
         val dockX = if (state.dockedRightEdge) {
-            (maxContainerWidthDp - visibleWidthDp).coerceAtLeast(0f)
+            // 圓形中心落在螢幕右緣上 → 右半圓沒入螢幕外
+            (maxContainerWidthDp - radiusDp).coerceAtLeast(0f)
         } else {
-            0f
+            // 圓形中心落在螢幕左緣上 → 左半圓沒入螢幕外
+            radiusDp
         }
         val dockY = clampedY.coerceIn(0f, (maxContainerHeightDp - dockedSizeDp).coerceAtLeast(0f))
 
@@ -356,8 +357,8 @@ fun InteractiveFloatingBubble(
             Box(
                 modifier = Modifier
                     .requiredSize(dockedSizeDp.dp)
-                    // 靠邊貼齊：靠右邊時圓形右緣與螢幕右緣對齊並向右溢出
-                    .align(if (state.dockedRightEdge) Alignment.CenterEnd else Alignment.CenterStart)
+                    // 圓形置中於容器，容器中心即圓形中心（落在螢幕邊緣上）
+                    .align(Alignment.Center)
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
@@ -407,12 +408,13 @@ fun InteractiveFloatingBubble(
                 val dotSizeDp = (dockedSizeDp * 0.22f).coerceIn(8f, 13f).dp
                 Box(
                     modifier = Modifier
-                        // 圓點對齊在「露出螢幕內」的那一側（靠右邊時靠左，靠左邊時靠右）
+                        // 圓點放在「露出螢幕內」的那一側（靠右邊時靠左，靠左邊時靠右），
+                        // 對齊圓形內側的圓弧位置。
                         .align(if (state.dockedRightEdge) Alignment.TopStart else Alignment.TopEnd)
                         .padding(
-                            start = if (state.dockedRightEdge) 3.dp else 0.dp,
-                            end = if (state.dockedRightEdge) 0.dp else 3.dp,
-                            top = 3.dp,
+                            start = if (state.dockedRightEdge) (dockedSizeDp * 0.10f).dp else 0.dp,
+                            end = if (state.dockedRightEdge) 0.dp else (dockedSizeDp * 0.10f).dp,
+                            top = (dockedSizeDp * 0.10f).dp,
                         )
                         .size(dotSizeDp)
                         .clip(CircleShape)
