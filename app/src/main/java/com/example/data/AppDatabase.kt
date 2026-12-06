@@ -10,10 +10,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [MessageRecord::class, ChatControlEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
-@TypeConverters(AppSourceConverter::class)
+@TypeConverters(AppSourceConverter::class, AttachmentKindConverter::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
     abstract fun chatControlDao(): ChatControlDao
@@ -42,6 +42,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE message_records ADD COLUMN attachmentPath TEXT")
+                db.execSQL("ALTER TABLE message_records ADD COLUMN attachmentHash TEXT")
+                db.execSQL("ALTER TABLE message_records ADD COLUMN attachmentMimeType TEXT")
+                db.execSQL("ALTER TABLE message_records ADD COLUMN attachmentKind TEXT")
+                db.execSQL("ALTER TABLE message_records ADD COLUMN attachmentWidth INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE message_records ADD COLUMN attachmentHeight INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -49,7 +60,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "line_preview_local.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

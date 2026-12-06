@@ -22,6 +22,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AppDatabase
 import com.example.data.AppSource
+import com.example.data.AttachmentKind
 import com.example.data.AvatarStore
 import com.example.data.BubblePreferences
 import com.example.data.BubbleSwipeAction
@@ -47,9 +48,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -1453,6 +1457,30 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("switch_capture_line").assertIsNotEnabled()
         composeRule.onNodeWithTag("switch_capture_works").assertIsEnabled()
         assertEquals(false, lineToggled)
+    }
+
+    @Test
+    fun messageRecordStoresAttachmentMetadata() = runTest {
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "附件測試")
+        val record = MessageRecord(
+            conversationKey = key,
+            source = AppSource.LINE,
+            senderName = "附件測試",
+            messageText = "照片",
+            packageName = AppSource.LINE.primaryPackageName,
+            timestamp = 1_000L,
+            attachmentPath = "sample.jpg",
+            attachmentHash = "abc123",
+            attachmentMimeType = "image/jpeg",
+            attachmentKind = AttachmentKind.PHOTO,
+            attachmentWidth = 800,
+            attachmentHeight = 600,
+        )
+        db.messageDao().insertAll(listOf(record))
+        val stored = repository.observeConversationMessages(key).first().single()
+        assertEquals("sample.jpg", stored.attachmentPath)
+        assertEquals(AttachmentKind.PHOTO, stored.attachmentKind)
+        assertEquals(800, stored.attachmentWidth)
     }
 }
 
