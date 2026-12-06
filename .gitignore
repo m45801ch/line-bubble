@@ -20,3 +20,15 @@ debug.keystore
 my-upload-key.jks
 /dist/
 /line-preview-debug.apk
+
+# 舊版 vite 網頁專案（已由 Android 版本取代，僅保留於 backup/web-main 分支）
+/src/
+/public/fonts/
+/public/favicon.png
+/index.html
+/package.json
+/package-lock.json
+/eslint.config.js
+/tsconfig.json
+/tsconfig.tsbuildinfo
+/vite.config.ts
