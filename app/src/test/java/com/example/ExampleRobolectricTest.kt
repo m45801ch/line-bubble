@@ -33,6 +33,7 @@ import com.example.data.AvatarStore
 import com.example.data.BubblePreferences
 import com.example.data.BubbleSwipeAction
 import com.example.data.ChatControlEntity
+import com.example.data.ConversationSummary
 import com.example.data.IncomingAttachment
 import com.example.data.IncomingMessagePayload
 import com.example.data.MessageRecord
@@ -58,6 +59,7 @@ import com.example.ui.components.OnboardingStep
 import com.example.ui.screens.BubbleSettingsScreen
 import com.example.ui.screens.ChatControlsScreen
 import com.example.ui.screens.ConversationDetailScreen
+import com.example.ui.screens.InboxScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.formatRetentionLabel
 import com.example.ui.screens.themeModeDescription
@@ -2323,6 +2325,125 @@ class ExampleRobolectricTest {
             val ratio = contrastRatio(pair.first, pair.second)
             assertTrue("$name 對比不足：${ratio}:1", ratio >= 4.5f)
         }
+    }
+
+    /**
+     * 群組在「列表」中必須顯示群組本身的圖示，不得顯示成員的個人頭像。
+     *
+     * 成員的個人頭像只出現在群組聊天室內部。
+     */
+    @Test
+    fun inboxListShowsGroupIconForGroupConversation() {
+        val convKey = "LINE:產品研發群"
+        val groupIcon = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+        val memberIcon = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+
+        val conversations = listOf(
+            ConversationSummary(
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                senderName = "產品研發群",
+                packageName = AppSource.LINE.primaryPackageName,
+                latestTimestamp = 20_000L,
+                unreadCount = 1,
+                totalMessageCount = 2,
+                isGroupChat = true,
+                groupMembers = listOf("王小明"),
+                enhancedNotificationEnabled = true,
+                stackedPreviewMessages = listOf(
+                    MessageRecord(
+                        id = 1L,
+                        conversationKey = convKey,
+                        source = AppSource.LINE,
+                        senderName = "產品研發群",
+                        subSender = "王小明",
+                        messageText = "早安",
+                        packageName = AppSource.LINE.primaryPackageName,
+                        timestamp = 20_000L,
+                        isRead = false,
+                        isGroupChat = true,
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                InboxScreen(
+                    uiState = MainUiState(
+                        conversations = conversations,
+                        avatarBitmaps = mapOf(
+                            // 群組本身的圖示
+                            convKey to groupIcon,
+                            // 成員的個人頭像（不應在列表出現）
+                            AvatarStore.buildMemberAvatarKey(convKey, "王小明") to memberIcon,
+                        ),
+                    ),
+                    selectedConversationKey = null,
+                    onOpenLeftMenu = {},
+                    onSelectConversation = {},
+                    onOpenExternalChat = {},
+                    onToggleChatEnhanced = { _, _ -> },
+                    onDeleteConversation = {},
+                    onFilterChange = {},
+                    onSearchQueryChange = {},
+                    onRequestNotificationAccess = {},
+                    onRequestPostNotification = {},
+                    onTriggerSampleBursts = {},
+                )
+            }
+        }
+
+        // 列表應顯示群組圖示（contentDescription 為群組頭像），而非成員個人頭像
+        composeRule.onNodeWithContentDescription("產品研發群 群組頭像").assertExists()
+        composeRule.onNodeWithContentDescription("王小明 大頭貼").assertDoesNotExist()
+    }
+
+    /**
+     * 群組聊天室「內部」仍必須顯示成員的個人頭像（不可被列表的修正影響）。
+     */
+    @Test
+    fun groupChatDetailStillShowsMemberAvatar() {
+        val convKey = "LINE:產品研發群"
+        val messages = listOf(
+            MessageRecord(
+                id = 1L,
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                senderName = "產品研發群",
+                subSender = "王小明",
+                messageText = "早安",
+                packageName = AppSource.LINE.primaryPackageName,
+                timestamp = 10_000L,
+                isRead = true,
+                isGroupChat = true,
+            ),
+        )
+        val memberIcon = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                ConversationDetailScreen(
+                    messages = messages,
+                    // 群組圖示存在，但成員也有個人頭像
+                    avatarBitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888),
+                    avatarBitmaps = mapOf(
+                        AvatarStore.buildMemberAvatarKey(convKey, "王小明") to memberIcon,
+                    ),
+                    enhancedNotificationEnabled = true,
+                    showBackButton = true,
+                    applyBottomNavInsets = false,
+                    onBack = {},
+                    onToggleEnhancedNotification = {},
+                    onDeleteConversation = {},
+                    onOpenExternalChat = { _, _ -> },
+                    onMessageCopied = {},
+                )
+            }
+        }
+
+        // 群組內部顯示成員的個人頭像
+        composeRule.onNodeWithContentDescription("王小明 大頭貼").assertExists()
     }
 
     /**

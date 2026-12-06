@@ -82,9 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AppSource
-import com.example.data.AvatarStore
 import com.example.data.ConversationSummary
-import com.example.data.MessageRepository
 import com.example.ui.MainUiState
 import com.example.ui.SourceFilter
 import com.example.ui.components.LocalStorageBadge
@@ -613,21 +611,13 @@ private fun ConversationLineRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Left: Sender Avatar
-            // 群組對話若已解析出最新發送者且沒有個人頭像，顯示該成員的名稱首字母，
-            // 讓每則群組訊息仍可辨識來源，而不是全部共用群組預設圖。
-            val groupLatestSender = if (conversation.isGroupChat) {
-                conversation.stackedPreviewMessages.lastOrNull()
-                    ?.subSender
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() }
-            } else {
-                null
-            }
+            // 群組對話在列表中固定顯示「群組本身的圖示」（圓形群組圖示），
+            // 成員的個人頭像只出現在群組聊天室內部，不在列表顯示。
             SenderAvatar(
                 bitmap = avatarBitmap,
-                senderName = groupLatestSender ?: conversation.senderName,
+                senderName = conversation.senderName,
                 source = conversation.source,
-                isGroupChat = conversation.isGroupChat && groupLatestSender == null,
+                isGroupChat = conversation.isGroupChat,
                 size = 52.dp,
             )
 
@@ -915,26 +905,20 @@ private fun InboxEmptyState(
 }
 
 /**
- * 群組對話優先用「最新一則訊息的發送者」個人頭像。
+ * 取得對話在列表中應顯示的頭像。
  *
- * 取不到個人頭像時回傳 null（而非退回群組預設圖），
- * 讓 [SenderAvatar] 改顯示該成員的名稱首字母，方便辨識是誰送的訊息。
+ * - 個人對話：顯示該聯絡人的個人頭像。
+ * - 群組對話：顯示「群組本身的圖示」（取不到時由 [SenderAvatar] 顯示群組圖示 icon）。
+ *   列表層一律不顯示群組成員的個人頭像 —— 個人頭像只出現在群組聊天室內部，
+ *   否則同一個群組會隨最新發送者而改變圖示，無法辨識是哪個群組。
  */
 private fun resolveConversationAvatarBitmap(
     conversation: ConversationSummary,
     avatarBitmaps: Map<String, Bitmap>,
 ): Bitmap? {
-    if (!conversation.isGroupChat) {
+    // 群組固定使用群組圖示，不顯示成員個人頭像。
+    if (conversation.isGroupChat) {
         return avatarBitmaps[conversation.conversationKey]
     }
-    val latestMember = conversation.stackedPreviewMessages
-        .lastOrNull()
-        ?.subSender
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
-        ?: return avatarBitmaps[conversation.conversationKey]
-    val memberKey = AvatarStore.buildMemberAvatarKey(conversation.conversationKey, latestMember)
-    val memberAliasKey = MessageRepository.buildConversationKey(conversation.source, latestMember)
-    return avatarBitmaps[memberKey]
-        ?: avatarBitmaps[memberAliasKey]
+    return avatarBitmaps[conversation.conversationKey]
 }

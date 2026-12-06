@@ -212,7 +212,11 @@ fun SenderAvatar(
             if (imageBitmap != null) {
                 Image(
                     bitmap = imageBitmap,
-                    contentDescription = "$senderName 大頭貼",
+                    contentDescription = if (isGroupChat) {
+                        "$senderName 群組頭像"
+                    } else {
+                        "$senderName 大頭貼"
+                    },
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )

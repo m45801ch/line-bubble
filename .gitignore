@@ -20,6 +20,7 @@ debug.keystore
 my-upload-key.jks
 /dist/
 /line-preview-debug.apk
+build-verify.sh
 
 # 舊版 vite 網頁專案（已由 Android 版本取代，僅保留於 backup/web-main 分支）
 /src/
