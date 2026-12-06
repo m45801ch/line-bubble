@@ -73,14 +73,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AppSource
+import com.example.data.AttachmentKind
 import com.example.data.AvatarStore
 import com.example.data.MessageRecord
 import com.example.data.MessageRepository
+import com.example.ui.components.AttachmentViewerDialog
+import com.example.ui.components.MessageAttachmentBubble
 import com.example.ui.components.SenderAvatar
 import com.example.ui.components.SourceBadge
+import com.example.ui.components.rememberAttachmentFile
 import com.example.ui.theme.LocalBrandColors
 import com.example.ui.theme.MonoTimestampStyle
 import java.text.SimpleDateFormat
+import java.io.File
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -180,6 +185,7 @@ fun ConversationDetailScreen(
     val brand = LocalBrandColors.current
     val listState = rememberLazyListState()
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var viewerAttachment by remember { mutableStateOf<Pair<File, MessageRecord>?>(null) }
 
     val latest = messages.lastOrNull()
     val conversationKey = latest?.conversationKey
@@ -556,6 +562,8 @@ fun ConversationDetailScreen(
                         avatarBitmap
                     }
 
+                    val rowAttachmentFile = rememberAttachmentFile(msg.attachmentPath)
+
                     LineChatBubbleRow(
                         msg = msg,
                         avatarBitmap = rowAvatarBitmap,
@@ -566,6 +574,11 @@ fun ConversationDetailScreen(
                         onCopy = {
                             clipboard.setText(AnnotatedString(msg.messageText))
                             onMessageCopied()
+                        },
+                        onOpenAttachment = if (rowAttachmentFile != null) {
+                            { viewerAttachment = rowAttachmentFile to msg }
+                        } else {
+                            null
                         },
                     )
                 }
@@ -616,6 +629,13 @@ fun ConversationDetailScreen(
             }
         }
     }
+
+    viewerAttachment?.let { (file, _) ->
+        AttachmentViewerDialog(
+            file = file,
+            onDismiss = { viewerAttachment = null },
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -628,6 +648,7 @@ private fun LineChatBubbleRow(
     isMsgUnread: Boolean,
     formattedTime: String,
     onCopy: () -> Unit,
+    onOpenAttachment: (() -> Unit)? = null,
 ) {
     val brand = LocalBrandColors.current
     val bubbleShape = remember(isFirstInBurst) { LineIncomingBubbleShape(showTail = isFirstInBurst) }
@@ -710,40 +731,86 @@ private fun LineChatBubbleRow(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                // LINE-style Speech Bubble
-                Box(
-                    modifier = Modifier
-                        .widthIn(max = 264.dp)
-                        .shadow(elevation = 0.8.dp, shape = bubbleShape, clip = false)
-                        .clip(bubbleShape)
-                        .background(bubbleBackground)
-                        .then(
-                            when {
-                                isMsgUnread -> Modifier.border(1.dp, brand.unreadBorder, bubbleShape)
-                                isGroup -> Modifier.border(0.8.dp, brand.groupBorder, bubbleShape)
-                                else -> Modifier
-                            },
+                val attachmentFile = rememberAttachmentFile(msg.attachmentPath)
+                val isStickerAttachment = msg.attachmentKind == AttachmentKind.STICKER &&
+                    attachmentFile != null
+                val hidesPlaceholderText = attachmentFile != null &&
+                    msg.messageText.trim() in attachmentPlaceholderTexts
+
+                if (isStickerAttachment) {
+                    // Stickers keep their transparency: no bubble background, no border.
+                    Box(
+                        modifier = Modifier
+                            .combinedClickable(
+                                onClick = {},
+                                onLongClick = onCopy,
+                            )
+                            .testTag("chat_bubble_${msg.id}"),
+                    ) {
+                        MessageAttachmentBubble(
+                            msg = msg,
+                            file = attachmentFile,
+                            onOpen = { onOpenAttachment?.invoke() },
+                            modifier = Modifier.testTag("chat_attachment_${msg.id}"),
                         )
-                        .combinedClickable(
-                            onClick = onCopy,
-                            onLongClick = onCopy,
-                        )
-                        .padding(
-                            start = if (isFirstInBurst) 19.dp else 13.dp,
-                            end = 13.dp,
-                            top = 8.dp,
-                            bottom = 8.dp,
-                        )
-                        .testTag("chat_bubble_${msg.id}"),
-                ) {
-                    Text(
-                        text = msg.messageText,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = 15.sp,
-                            lineHeight = 21.sp,
-                        ),
-                        color = bubbleTextColor,
-                    )
+                    }
+                } else {
+                    // LINE-style Speech Bubble
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = 264.dp)
+                            .shadow(elevation = 0.8.dp, shape = bubbleShape, clip = false)
+                            .clip(bubbleShape)
+                            .background(bubbleBackground)
+                            .then(
+                                when {
+                                    isMsgUnread -> Modifier.border(1.dp, brand.unreadBorder, bubbleShape)
+                                    isGroup -> Modifier.border(0.8.dp, brand.groupBorder, bubbleShape)
+                                    else -> Modifier
+                                },
+                            )
+                            .combinedClickable(
+                                onClick = onCopy,
+                                onLongClick = onCopy,
+                            )
+                            .padding(
+                                start = if (isFirstInBurst) 19.dp else 13.dp,
+                                end = 13.dp,
+                                top = 8.dp,
+                                bottom = 8.dp,
+                            )
+                            .testTag("chat_bubble_${msg.id}"),
+                    ) {
+                        if (attachmentFile != null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                MessageAttachmentBubble(
+                                    msg = msg,
+                                    file = attachmentFile,
+                                    onOpen = { onOpenAttachment?.invoke() },
+                                    modifier = Modifier.testTag("chat_attachment_${msg.id}"),
+                                )
+                                if (!hidesPlaceholderText && msg.messageText.isNotBlank()) {
+                                    Text(
+                                        text = msg.messageText,
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontSize = 15.sp,
+                                            lineHeight = 21.sp,
+                                        ),
+                                        color = bubbleTextColor,
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = msg.messageText,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 15.sp,
+                                    lineHeight = 21.sp,
+                                ),
+                                color = bubbleTextColor,
+                            )
+                        }
+                    }
                 }
 
                 // Bottom-right Timestamp (and unread indicator above time, mirroring LINE's layout)
@@ -777,8 +844,19 @@ private fun LineChatBubbleRow(
     }
 }
 
-private fun isSameDay(t1: Long, t2: Long): Boolean {
-    val c1 = Calendar.getInstance().apply { timeInMillis = t1 }
+private val attachmentPlaceholderTexts = setOf(
+    "照片",
+    "圖片",
+    "相片",
+    "影像",
+    "貼圖",
+    "表情貼",
+    "Photo",
+    "Image",
+    "Sticker",
+)
+
+private fun isSameDay(t1: Long, t2: Long): Boolean {    val c1 = Calendar.getInstance().apply { timeInMillis = t1 }
     val c2 = Calendar.getInstance().apply { timeInMillis = t2 }
     return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
         c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)

@@ -1705,6 +1705,58 @@ class ExampleRobolectricTest {
         assertNotNull(stored.single().attachmentPath)
         assertTrue(File(dir, stored.single().attachmentPath!!).exists())
     }
+
+    @Test
+    fun detailScreenShowsAttachmentAndHidesPlaceholderText() {
+        val convKey = "LINE:附件測試"
+        val attachmentDir = File(context.filesDir, "attachments").apply { mkdirs() }
+        val file = File(attachmentDir, "test-photo.png")
+        Bitmap.createBitmap(80, 60, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.BLUE)
+        }.let { bitmap ->
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        val messages = listOf(
+            MessageRecord(
+                id = 1L,
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                senderName = "附件測試",
+                messageText = "照片",
+                packageName = AppSource.LINE.primaryPackageName,
+                timestamp = 10_000L,
+                isRead = true,
+                attachmentPath = file.name,
+                attachmentHash = "hash",
+                attachmentMimeType = "image/png",
+                attachmentKind = AttachmentKind.PHOTO,
+                attachmentWidth = 80,
+                attachmentHeight = 60,
+            ),
+        )
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                ConversationDetailScreen(
+                    messages = messages,
+                    enhancedNotificationEnabled = true,
+                    showBackButton = true,
+                    applyBottomNavInsets = false,
+                    onBack = {},
+                    onToggleEnhancedNotification = {},
+                    onDeleteConversation = {},
+                    onOpenExternalChat = { _, _ -> },
+                    onMessageCopied = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("chat_attachment_1").assertExists()
+        composeRule.onNodeWithText("照片").assertDoesNotExist()
+        composeRule.onNodeWithTag("chat_attachment_1").performClick()
+        composeRule.onNodeWithTag("attachment_viewer").assertExists()
+        composeRule.onNodeWithTag("attachment_viewer_close").performClick()
+    }
 }
 
 
