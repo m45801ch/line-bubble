@@ -17,6 +17,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.os.BundleCompat
 import com.example.data.AppSource
+import com.example.data.AttachmentKind
+import com.example.data.IncomingAttachment
 import com.example.data.IncomingMessagePayload
 import com.example.data.MessageRepository
 
@@ -49,6 +51,14 @@ object NotificationContentExtractor {
     )
     private val genericSubTextCountRegex = Regex(
         """^\d+\s*(?:則(?:新)?訊息|則未讀|條(?:新)?訊息|new\s+messages?|messages?|unread)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val photoPlaceholderRegex = Regex(
+        """^(照片|圖片|相片|影像|photo|image|picture|sent a photo|sent a picture|傳送了照片|傳送了一張照片|已傳送照片)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val stickerPlaceholderRegex = Regex(
+        """^(貼圖|表情貼|sticker|sent a sticker|傳送了貼圖|已傳送貼圖)$""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -116,7 +126,9 @@ object NotificationContentExtractor {
 
                 val payloads = messagingStyle.messages.mapNotNull { msg ->
                     val rawMsgText = msg.text?.toString()?.trim().orEmpty()
-                    if (rawMsgText.isEmpty() || isIgnoredText(rawMsgText)) return@mapNotNull null
+                    val attachment = extractMessageAttachment(msg.dataUri, msg.dataMimeType, rawMsgText)
+                    if (rawMsgText.isEmpty() && attachment == null) return@mapNotNull null
+                    if (rawMsgText.isNotEmpty() && isIgnoredText(rawMsgText)) return@mapNotNull null
                     val rawPersonName = msg.person?.name?.toString()?.trim()
                         ?.takeIf { it.isNotEmpty() && it != resolvedTitle }
                     var sub = rawPersonName ?: titleDerivedSubSender
@@ -128,6 +140,9 @@ object NotificationContentExtractor {
                             cleanText = parsedBody
                         }
                     }
+                    if (cleanText.isEmpty() && attachment != null) {
+                        cleanText = if (attachment.kind == AttachmentKind.STICKER) "貼圖" else "照片"
+                    }
                     IncomingMessagePayload(
                         source = source,
                         senderName = resolvedTitle,
@@ -137,14 +152,16 @@ object NotificationContentExtractor {
                         timestamp = if (msg.timestamp > 0L) msg.timestamp else postTime,
                         isGroupChat = isGroup || sub != null,
                         fromMultiLineStyle = true,
+                        attachment = attachment,
                     )
                 }
                 if (payloads.isNotEmpty()) {
+                    val withPicture = attachNotificationPicture(notification, payloads)
                     return ExtractedNotificationResult(
                         source = source,
                         senderName = resolvedTitle,
-                        isGroupChat = isGroup || payloads.any { it.isGroupChat },
-                        payloads = payloads,
+                        isGroupChat = isGroup || withPicture.any { it.isGroupChat },
+                        payloads = withPicture,
                         shortcutId = shortcutId,
                     )
                 }
@@ -186,7 +203,7 @@ object NotificationContentExtractor {
                     source = source,
                     senderName = resolvedSenderName,
                     isGroupChat = isGroup,
-                    payloads = payloads,
+                    payloads = attachNotificationPicture(notification, payloads),
                     shortcutId = shortcutId,
                 )
             }
@@ -206,20 +223,89 @@ object NotificationContentExtractor {
             source = source,
             senderName = resolvedSenderName,
             isGroupChat = isGroup,
-            payloads = listOf(
-                IncomingMessagePayload(
-                    source = source,
-                    senderName = resolvedSenderName,
-                    subSender = sub,
-                    messageText = cleanBody,
-                    packageName = packageName,
-                    timestamp = postTime,
-                    isGroupChat = isGroup,
-                    fromMultiLineStyle = false,
+            payloads = attachNotificationPicture(
+                notification,
+                listOf(
+                    IncomingMessagePayload(
+                        source = source,
+                        senderName = resolvedSenderName,
+                        subSender = sub,
+                        messageText = cleanBody,
+                        packageName = packageName,
+                        timestamp = postTime,
+                        isGroupChat = isGroup,
+                        fromMultiLineStyle = false,
+                    ),
                 ),
             ),
             shortcutId = shortcutId,
         )
+    }
+
+    private fun extractMessageAttachment(
+        dataUri: Uri?,
+        dataMimeType: String?,
+        text: String,
+    ): IncomingAttachment? {
+        if (dataUri == null) return null
+        if (dataMimeType != null && !dataMimeType.startsWith("image/", ignoreCase = true)) return null
+        if (dataUri.scheme !in setOf("content", "file", "android.resource")) return null
+        val kind = attachmentKindForText(text) ?: AttachmentKind.PHOTO
+        return IncomingAttachment(
+            uri = dataUri,
+            mimeType = dataMimeType ?: "image/*",
+            kind = kind,
+        )
+    }
+
+    private fun attachmentKindForText(text: String): AttachmentKind? {
+        val trimmed = text.trim()
+        return when {
+            stickerPlaceholderRegex.matches(trimmed) -> AttachmentKind.STICKER
+            photoPlaceholderRegex.matches(trimmed) -> AttachmentKind.PHOTO
+            else -> null
+        }
+    }
+
+    private fun attachNotificationPicture(
+        notification: Notification,
+        payloads: List<IncomingMessagePayload>,
+    ): List<IncomingMessagePayload> {
+        if (payloads.isEmpty()) return payloads
+        val extras = notification.extras ?: return payloads
+        val template = extras.getString(Notification.EXTRA_TEMPLATE).orEmpty()
+        if (!template.contains("BigPictureStyle", ignoreCase = true)) return payloads
+
+        @Suppress("DEPRECATION")
+        val picture = extras.getParcelable<Bitmap>(Notification.EXTRA_PICTURE)
+        if (picture == null || picture.isRecycled) return payloads
+
+        val placeholderIndex = payloads.indexOfLast { payload ->
+            payload.attachment == null && attachmentKindForText(payload.messageText) != null
+        }
+        val targetIndex = if (placeholderIndex >= 0) {
+            placeholderIndex
+        } else {
+            val onlyIndex = if (payloads.size == 1) 0 else -1
+            if (onlyIndex >= 0 && payloads[onlyIndex].attachment == null) onlyIndex else -1
+        }
+        if (targetIndex < 0) return payloads
+
+        val target = payloads[targetIndex]
+        val kind = attachmentKindForText(target.messageText) ?: AttachmentKind.PHOTO
+        val updated = target.copy(
+            messageText = target.messageText.ifEmpty {
+                if (kind == AttachmentKind.STICKER) "貼圖" else "照片"
+            },
+            attachment = IncomingAttachment(
+                bitmap = picture,
+                mimeType = "image/jpeg",
+                kind = kind,
+                width = picture.width,
+                height = picture.height,
+            ),
+        )
+        return payloads.toMutableList().also { list -> list[targetIndex] = updated }
     }
 
     private data class ResolvedHeader(

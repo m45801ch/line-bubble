@@ -1517,6 +1517,66 @@ class ExampleRobolectricTest {
         store.delete(path)
         assertFalse(File(dir, path).exists())
     }
+
+    @Test
+    fun extractorReadsMessagingStyleImageDataUriAndFillsEmptyText() {
+        val sender = Person.Builder().setName("林小安").build()
+        val message = NotificationCompat.MessagingStyle.Message("", 1_000L, sender)
+            .setData("image/png", Uri.parse("content://test/photo.png"))
+        val style = NotificationCompat.MessagingStyle(sender).addMessage(message)
+        val notification = NotificationCompat.Builder(context, "test")
+            .setSmallIcon(R.drawable.ic_notification_preview)
+            .setContentTitle("林小安")
+            .setStyle(style)
+            .build()
+
+        val extracted = NotificationContentExtractor.extractFromNotification(
+            notification = notification,
+            packageName = AppSource.LINE.primaryPackageName,
+            source = AppSource.LINE,
+            postTime = 1_000L,
+        )
+
+        assertNotNull(extracted)
+        val payload = extracted!!.payloads.single()
+        assertEquals("照片", payload.messageText)
+        val attachment = payload.attachment
+        assertNotNull(attachment)
+        assertEquals("image/png", attachment!!.mimeType)
+        assertEquals("content://test/photo.png", attachment.uri.toString())
+    }
+
+    @Test
+    fun extractorReadsBigPictureFallbackForPhotoPlaceholder() {
+        val sender = Person.Builder().setName("林小安").build()
+        val style = NotificationCompat.MessagingStyle(sender)
+            .addMessage("照片", 1_000L, sender)
+        val picture = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val notification = NotificationCompat.Builder(context, "test")
+            .setSmallIcon(R.drawable.ic_notification_preview)
+            .setContentTitle("林小安")
+            .setContentText("照片")
+            .setStyle(style)
+            .build()
+        notification.extras.putParcelable(Notification.EXTRA_PICTURE, picture)
+        notification.extras.putString(
+            Notification.EXTRA_TEMPLATE,
+            "android.app.Notification\$BigPictureStyle",
+        )
+
+        val extracted = NotificationContentExtractor.extractFromNotification(
+            notification = notification,
+            packageName = AppSource.LINE.primaryPackageName,
+            source = AppSource.LINE,
+            postTime = 1_000L,
+        )
+
+        assertNotNull(extracted)
+        val payload = extracted!!.payloads.single()
+        assertEquals("照片", payload.messageText)
+        assertNotNull(payload.attachment?.bitmap)
+        assertEquals(AttachmentKind.PHOTO, payload.attachment?.kind)
+    }
 }
 
 

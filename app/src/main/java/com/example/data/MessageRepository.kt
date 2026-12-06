@@ -29,6 +29,7 @@ data class IncomingMessagePayload(
     val timestamp: Long,
     val isGroupChat: Boolean = false,
     val fromMultiLineStyle: Boolean = false,
+    val attachment: IncomingAttachment? = null,
 )
 
 class MessageRepository(
