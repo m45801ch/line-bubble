@@ -174,6 +174,7 @@ class MessageNotificationListenerService : NotificationListenerService() {
 
             // 擷取通知內嵌的「直接回覆」動作，讓預覽畫面可送出回覆而不必切回來源 App。
             val replyAction = NotificationContentExtractor.extractReplyAction(
+                context = applicationContext,
                 notification = sbn.notification,
                 sourcePackage = sbn.packageName,
             )

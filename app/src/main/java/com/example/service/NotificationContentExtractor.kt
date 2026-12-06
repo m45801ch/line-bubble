@@ -721,6 +721,7 @@ object NotificationContentExtractor {
      * 讓使用者不必切回來源 App 就能直接回覆。
      */
     fun extractReplyAction(
+        context: Context,
         notification: Notification,
         sourcePackage: String,
     ): com.example.data.ReplyAction? {
@@ -740,6 +741,11 @@ object NotificationContentExtractor {
                 replyIntent = replyIntent,
                 label = label.ifEmpty { "回覆" },
                 sourcePackage = sourcePackage,
+                // 結果鍵必須與 RemoteInput 建立時指定的 key 一致，
+                // 否則來源 App 讀不到回覆文字。
+                resultKey = replyInput.resultKey,
+                // PendingIntent.send 需要非 null 的 Context
+                appContext = context.applicationContext,
             )
         }
         return null

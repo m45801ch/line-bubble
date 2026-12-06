@@ -439,7 +439,11 @@ class FloatingBubbleOverlayController(
             },
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                // 允許視窗延伸到螢幕外，貼邊時圓形才能真的沒入螢幕邊緣一半。
+                // 缺少此旗標時，系統會把 overlay 視窗裁切在螢幕邊界內，
+                // 導致「即時預覽」看起來沒入、但真實懸浮氣泡卻沒有。
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -720,13 +724,14 @@ class FloatingBubbleOverlayController(
         // 視窗完整容納圓形（避免未貼邊那一側被裁切），
         // 再把視窗往螢幕外推，讓圓形中心落在螢幕邊緣上。
         // 與 App 內即時預覽共用同一套幾何計算（EdgeDockGeometry），
-        // 確保兩者的沒入比例完全一致。
-        val circleDiameterPx = (activePrefs.dockedSizeDp.coerceIn(32, 80) * density).toInt()
+        // 確保「即時預覽所見即所得」與真實氣泡完全一致。
+        //
+        // 視窗寬度 = 圓形直徑 + 邊框寬度（見 BubbleOverlayView.desiredWidthPx），
+        // 圓形繪製於視窗中央，因此以視窗寬度換算圓心位置即可對齊。
         managed.layoutParams.x = EdgeDockGeometry.dockedContainerOffsetX(
             containerWidthPx = dockW,
             screenWidthPx = screenW,
             dockRight = dockRight,
-            circleDiameterPx = circleDiameterPx,
         )
         managed.layoutParams.y = managed.savedPreDockY.coerceIn(0, (screenH - dockH).coerceAtLeast(0))
         managed.view.alpha = (activePrefs.dockedOpacityPercent / 100f).coerceIn(0.15f, 1f)

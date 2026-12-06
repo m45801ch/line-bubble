@@ -2,6 +2,35 @@
 
 本專案之變更紀錄。
 
+## 0.051 - 2026-12-06
+
+### 修正
+- **直接回覆訊息無效**：修正在對話預覽的「直接回覆」輸入框輸入文字後，訊息實際上沒有送達 LINE / LINE WORKS 聊天室的問題。
+
+  根本原因是回覆文字的傳遞方式不符合 Android 規範：Android 11 (API 30) 起的通知回覆必須透過 `ClipData`（label 為 `android.remoteinput.results`）包裝，Bundle 以該 `RemoteInput` 的 `resultKey` 存放文字並置於 `EXTRA_RESULTS_DATA`。原實作使用一般的 `putExtra` 帶自訂 key，來源 App 解析不到 ClipData 便直接丟棄回覆內容。
+
+  現已依 AOSP `RemoteInput.addResultsToIntent()` 規範重新實作，並以 `RemoteInput.getResultsFromIntent()` 驗證來源 App 能正確解析出回覆文字。
+
+### 改進
+- 回覆動作保存該 `RemoteInput` 的 `resultKey`，確保回覆文字的 Bundle key 與來源 App 建立時一致。
+
+## 0.05 - 2026-12-06
+
+### 修正
+- **點擊氣泡訊息內容跳到 LINE 聊天室**：修正點擊懸浮氣泡中的訊息內容或傳送者名稱時，會開啟 LINE / LINE WORKS 聊天室而非本 App 聊天記錄的問題。
+
+  根本原因是訊息卡內的「傳送者名稱」與「卡片本體」未攔截點擊事件，事件冒泡至外層後觸發預設的「進入聊天室」動作。現已讓訊息卡內所有可點擊區域（名稱、內容、卡片本身）統一導向本 App 的聊天記錄，達成「即時預覽所見即所得」。
+
+## 0.049 - 2026-12-06
+
+### 修正
+- **真實氣泡與即時預覽貼邊不同步**：修正「即時氣泡互動預覽」顯示圓形已沒入螢幕邊緣，但手機上的真實懸浮氣泡卻沒有沒入的問題。
+
+  根本原因是 Android 的 `WindowManager` 預設會把 overlay 視窗裁切在螢幕邊界內，即使 `x` 座標超出螢幕，內容仍會被系統合成器裁掉；Compose 預覽則無此限制。現已為 overlay 視窗加上 `FLAG_LAYOUT_NO_LIMITS`（官方文件：allow window to extend outside of the screen），兩者行為一致。
+
+### 改進
+- 統一以「容器寬度」計算貼邊位置，讓 App 內預覽與系統懸浮氣泡共用同一套幾何計算。
+
 ## 0.048 - 2026-12-06
 
 ### 修正

@@ -173,6 +173,10 @@ class BubbleOverlayView(
                 setStroke((1 * density).toInt(), if (isDark) 0xFF334155.toInt() else 0xFFE2E8F0.toInt())
             }
             elevation = 8f * density
+            // 整張訊息卡都可點擊 → 進入本 App 的聊天記錄。
+            // 沒有這裡的攔截時，點擊卡片空白處會冒泡到外層觸發 onTapBubble（開啟 LINE 聊天室）。
+            isClickable = true
+            setOnClickListener { onTapMessageText() }
         }
 
         senderTextView = TextView(context).apply {
@@ -182,6 +186,10 @@ class BubbleOverlayView(
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             maxWidth = (248 * density).toInt()
+            // 點擊傳送者名稱同樣屬於「點擊訊息框」→ 進入本 App 的訊息記錄。
+            // 若不攔截，事件會冒泡到外層觸發 onTapBubble（開啟 LINE 聊天室）。
+            isClickable = true
+            setOnClickListener { onTapMessageText() }
         }
 
         messageTextView = TextView(context).apply {

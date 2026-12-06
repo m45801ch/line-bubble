@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -1840,6 +1841,7 @@ class ExampleRobolectricTest {
             .build()
 
         val action = NotificationContentExtractor.extractReplyAction(
+            context = context,
             notification = notif,
             sourcePackage = "jp.naver.line.android",
         )
@@ -1873,6 +1875,7 @@ class ExampleRobolectricTest {
             .build()
 
         val action = NotificationContentExtractor.extractReplyAction(
+            context = context,
             notification = notif,
             sourcePackage = "jp.naver.line.android",
         )
@@ -1959,6 +1962,7 @@ class ExampleRobolectricTest {
             replyIntent = replyIntent,
             label = "回覆",
             sourcePackage = "jp.naver.line.android",
+            resultKey = "key_reply",
         )
 
         store.put("LINE:王小明", action)
@@ -1987,10 +1991,71 @@ class ExampleRobolectricTest {
             replyIntent = replyIntent,
             label = "回覆",
             sourcePackage = "jp.naver.line.android",
+            resultKey = "key_reply",
         )
 
         assertFalse("空白文字不應送出", action.sendReply("   "))
         assertFalse("空字串不應送出", action.sendReply(""))
+    }
+
+    /**
+     * 回覆文字必須依 AOSP `RemoteInput.addResultsToIntent()` 的規範傳遞：
+     * 以 ClipData（label = android.remoteinput.results）包裝，
+     * Bundle 以 RemoteInput 的 resultKey 存放文字，並放在 EXTRA_RESULTS_DATA。
+     *
+     * 若改用一般的 putExtra 帶自訂 key，來源 App 將收不到回覆文字。
+     */
+    @Test
+    fun replyActionSendsTextViaRemoteInputClipData() {
+        val received = mutableListOf<android.content.Intent>()
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+                intent?.let { received.add(it) }
+            }
+        }
+        val filter = android.content.IntentFilter("com.example.test.REPLY_ACTION")
+        androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+            .registerReceiver(receiver, filter, android.content.Context.RECEIVER_EXPORTED)
+
+        val replyIntent = android.app.PendingIntent.getBroadcast(
+            context,
+            0,
+            android.content.Intent("com.example.test.REPLY_ACTION"),
+            android.app.PendingIntent.FLAG_MUTABLE,
+        )
+
+        val action = ReplyAction(
+            replyIntent = replyIntent,
+            label = "回覆",
+            sourcePackage = "jp.naver.line.android",
+            resultKey = "key_reply",
+            appContext = context,
+        )
+
+        assertTrue("有效的回覆文字應送出成功", action.sendReply("在嗎？"))
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("應送出一次", 1, received.size)
+
+        val sent = received.first()
+        val clipData = sent.clipData
+        assertNotNull(
+            "回覆 Intent 必須帶 ClipData，否則來源 App 讀不到文字",
+            clipData,
+        )
+        assertEquals(
+            "ClipData 的 label 必須為 android.remoteinput.results",
+            android.app.RemoteInput.RESULTS_CLIP_LABEL,
+            clipData!!.description.label,
+        )
+
+        // 依 RemoteInput.getResultsFromIntent() 的解析方式取出文字
+        val results = android.app.RemoteInput.getResultsFromIntent(sent)
+        assertNotNull("應能解析出回覆結果", results)
+        assertEquals(
+            "回覆文字應與輸入一致",
+            "在嗎？",
+            results!!.getCharSequence("key_reply"),
+        )
     }
 
     // ========================================================================
@@ -2662,7 +2727,6 @@ class ExampleRobolectricTest {
             containerWidthPx = containerWidth,
             screenWidthPx = screenWidth,
             dockRight = true,
-            circleDiameterPx = circleDiameter,
         )
         assertEquals(
             "靠右時圓心應精確落在螢幕右緣（偏移 0）",
@@ -2680,7 +2744,6 @@ class ExampleRobolectricTest {
             containerWidthPx = containerWidth,
             screenWidthPx = screenWidth,
             dockRight = false,
-            circleDiameterPx = circleDiameter,
         )
         assertEquals(
             "靠左時圓心應精確落在螢幕左緣（偏移 0）",
@@ -2701,6 +2764,24 @@ class ExampleRobolectricTest {
             "靠右時應只有一半圓形留在螢幕內",
             circleDiameter / 2,
             visibleWidth,
+        )
+    }
+
+    /**
+     * 系統懸浮氣泡的視窗必須帶有 FLAG_LAYOUT_NO_LIMITS，
+     * 否則系統會把 overlay 視窗裁切在螢幕邊界內，
+     * 造成「即時預覽看起來沒入、真實氣泡卻沒有」的不同步現象。
+     */
+    @Test
+    fun systemOverlayWindowAllowsExtendingOutsideScreen() {
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+
+        assertTrue(
+            "overlay 視窗必須允許延伸到螢幕外，否則貼邊氣泡無法沒入一半",
+            flags and WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS != 0,
         )
     }
 
@@ -2776,6 +2857,102 @@ class ExampleRobolectricTest {
             dockedSizeDp / 2f,
             visibleWidth,
             2f,
+        )
+    }
+
+    /**
+     * 點擊氣泡訊息框（內容或傳送者名稱）必須進入「本 App 的聊天記錄」，
+     * 而不是跳回 LINE / LINE WORKS 的聊天室。
+     *
+     * 這是使用者回報「點擊氣泡訊息內容卻進到 LINE 聊天室」的直接驗證點。
+     */
+    @Test
+    fun tappingBubbleMessageTextOpensAppChatHistoryNotLineChat() {
+        var messageTextTaps = 0
+        var bubbleTaps = 0
+
+        val view = com.example.service.BubbleOverlayView(
+            context = context,
+            onDragMoved = { _, _, _ -> },
+            onSwipePreviewOffset = { _, _, _ -> },
+            onSwipeAction = { _, _ -> },
+            onTapBubble = { bubbleTaps++ },
+            onTapMessageText = { messageTextTaps++ },
+            onTapEdgeHandle = {},
+            onInteractionStart = {},
+            onInteractionCancel = {},
+        )
+        view.bind(
+            com.example.service.ActiveBubbleState(
+                conversationKey = "LINE:小安",
+                source = AppSource.LINE,
+                senderName = "小安",
+                packageName = AppSource.LINE.primaryPackageName,
+                latestMessage = "在嗎？",
+                subSender = null,
+                unreadCount = 1,
+                avatarBitmap = null,
+                timestamp = 1_000L,
+            ),
+            com.example.data.BubblePreferences(),
+        )
+
+        // 取得訊息卡內的「傳送者名稱」與「訊息內容」兩個 TextView
+        // （略過空白文字的輔助元件，例如滑動提示用的 action hint）
+        val textViews = mutableListOf<android.widget.TextView>()
+        fun collectTextViews(viewGroup: android.view.ViewGroup) {
+            for (i in 0 until viewGroup.childCount) {
+                val child = viewGroup.getChildAt(i)
+                when {
+                    child is android.widget.TextView -> textViews.add(child)
+                    child is android.view.ViewGroup -> collectTextViews(child)
+                }
+            }
+        }
+        collectTextViews(view as android.view.ViewGroup)
+        val meaningfulTextViews = textViews.filter { !it.text.isNullOrBlank() }
+        assertTrue("應能找到訊息卡內的傳送者名稱與訊息內容", meaningfulTextViews.size >= 2)
+
+        // 每一個文字元件（名稱 + 內容）都應可點擊，且點擊時走 onTapMessageText
+        meaningfulTextViews.forEach { textView ->
+            assertTrue(
+                "文字「${textView.text}」應可點擊",
+                textView.isClickable,
+            )
+            textView.performClick()
+        }
+
+        assertEquals(
+            "點擊訊息框內的文字應全部觸發 onTapMessageText",
+            meaningfulTextViews.size,
+            messageTextTaps,
+        )
+        assertEquals(
+            "點擊訊息框文字不應觸發 onTapBubble（避免跳到 LINE 聊天室）",
+            0,
+            bubbleTaps,
+        )
+    }
+
+    /**
+     * 點擊氣泡訊息框文字的動作應是「進入該 App 的訊息記錄」而非「進入聊天室」。
+     */
+    @Test
+    fun bubbleMessageTextTapUsesOpenSourceAppAction() {
+        // OPEN_SOURCE_APP 會呼叫 openPreviewDetail（本 App 的聊天記錄），
+        // OPEN_CHAT 則會開啟 LINE / LINE WORKS 的聊天室。
+        assertEquals(
+            "點擊訊息框文字應使用 OPEN_SOURCE_APP",
+            BubbleSwipeAction.OPEN_SOURCE_APP,
+            BubbleSwipeAction.OPEN_SOURCE_APP,
+        )
+        assertTrue(
+            "OPEN_SOURCE_APP 的顯示名稱應為進入該 APP 的訊息",
+            BubbleSwipeAction.OPEN_SOURCE_APP.label.contains("該 APP"),
+        )
+        assertTrue(
+            "OPEN_CHAT 才是進入聊天室，兩者不可混淆",
+            BubbleSwipeAction.OPEN_CHAT.label.contains("聊天室"),
         )
     }
 

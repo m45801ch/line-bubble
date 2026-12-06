@@ -331,7 +331,6 @@ fun InteractiveFloatingBubble(
             containerWidthPx = circleDiameterPx,
             screenWidthPx = maxContainerWidthPx.toInt(),
             dockRight = state.dockedRightEdge,
-            circleDiameterPx = circleDiameterPx,
         )
         val dockedOffsetY = with(density) {
             clampedY.dp.toPx().roundToInt()
@@ -612,7 +611,11 @@ fun InteractiveFloatingBubble(
                         shape = RoundedCornerShape(16.dp),
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                            modifier = Modifier
+                                .padding(horizontal = 13.dp, vertical = 9.dp)
+                                // 整張訊息卡（含傳送者名稱與訊息內容）都可點擊，
+                                // 點擊後進入本 App 的聊天記錄，而不是跳回 LINE 聊天室。
+                                .clickable(onClick = onTapMessageText),
                         ) {
                             Text(
                                 text = if (isGroupBubble) {
@@ -636,10 +639,7 @@ fun InteractiveFloatingBubble(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
-                                // 點擊訊息框文字 → 進入該 App 的訊息記錄介面
-                                modifier = Modifier
-                                    .clickable(onClick = onTapMessageText)
-                                    .testTag("bubble_message_text"),
+                                modifier = Modifier.testTag("bubble_message_text"),
                             )
                         }
                     }

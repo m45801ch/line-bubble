@@ -1,8 +1,10 @@
 package com.example.data
 
 import android.app.PendingIntent
+import android.app.RemoteInput
+import android.content.ClipData
+import android.content.Context
 import android.content.Intent
-import android.os.Bundle
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -16,28 +18,46 @@ import java.util.concurrent.ConcurrentHashMap
  * @property replyIntent 觸發回覆的 PendingIntent（送出時需帶入文字）
  * @property label        按鈕上顯示的文字（例如「回覆」）
  * @property sourcePackage 來源 App 套件名稱
+ * @property resultKey     該 RemoteInput 的結果鍵（回覆文字需以此為 key 放入 Bundle）
  */
 data class ReplyAction(
     val replyIntent: PendingIntent,
     val label: String,
     val sourcePackage: String,
+    val resultKey: String,
+    /**
+     * 送出回覆時使用的 Context。
+     *
+     * [PendingIntent.send] 需要非 null 的 Context 才能運作，部分裝置在 context
+     * 為 null 時會於內部取用而拋出 NullPointerException。
+     */
+    val appContext: Context? = null,
 ) {
     /**
      * 使用指定的文字送出回覆。
      *
-     * [RemoteInput] 的回覆流程是：先以 [Intent.putExtra] 放入
-     * `android.content.extra.INPUT_REMOTE_INPUT`（內含使用者輸入的文字），
-     * 再把 PendingIntent 送出去。
+     * 依 AOSP `RemoteInput.addResultsToIntent()` 的規範，回覆文字必須：
+     * 1. 以該 RemoteInput 的 `resultKey` 為 key 放入 Bundle。
+     * 2. 把 Bundle 放進 `EXTRA_RESULTS_DATA`。
+     * 3. 透過 `ClipData`（label 為 `android.remoteinput.results`）包裝後傳給 PendingIntent。
+     *
+     * 直接用 `putExtra` 帶入自訂 key 是無效的，來源 App 收不到回覆文字。
      */
     fun sendReply(text: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return false
 
         return try {
-            val fillInIntent = Intent().apply {
-                putExtra(RemoteInputKeys.EXTRA_TEXT, trimmed)
+            val results = android.os.Bundle().apply {
+                putCharSequence(resultKey, trimmed)
             }
-            replyIntent.send(null, 0, fillInIntent)
+            val clipDataIntent = Intent().apply {
+                putExtra(RemoteInput.EXTRA_RESULTS_DATA, results)
+            }
+            val fillInIntent = Intent().apply {
+                clipData = ClipData.newIntent(RemoteInput.RESULTS_CLIP_LABEL, clipDataIntent)
+            }
+            replyIntent.send(appContext, 0, fillInIntent)
             true
         } catch (_: SecurityException) {
             false
@@ -45,29 +65,6 @@ data class ReplyAction(
             false
         }
     }
-
-    companion object {
-        /**
-         * 建立回覆動作所需的 PendingIntent 備份 Intent。
-         *
-         * 由通知監聽服務在收到通知時建立，並在需要時透過
-         * [PendingIntent.send] 填入文字後送出。
-         */
-        fun buildFillInIntent(): Intent = Intent().apply {
-            putExtra(RemoteInputKeys.EXTRA_TEXT, "")
-        }
-    }
-}
-
-/**
- * [android.app.RemoteInput] 相關的 key 常數。
- */
-object RemoteInputKeys {
-    /** 使用者在通知列回覆輸入框中輸入的文字。 */
-    const val EXTRA_TEXT = "android.content.extra.INPUT_REMOTE_INPUT"
-
-    /** 部分來源 App 會在回覆時帶入的來源 key。 */
-    const val EXTRA_SOURCE = "android.content.extra.INPUT_REMOTE_INPUT_SOURCE"
 }
 
 /**
