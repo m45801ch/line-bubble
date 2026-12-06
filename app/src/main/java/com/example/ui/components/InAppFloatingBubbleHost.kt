@@ -324,28 +324,24 @@ fun InteractiveFloatingBubble(
 
     if (state.isEdgeDocked) {
         val dockedSizeDp = preferences.dockedSizeDp.coerceIn(32, 80)
-        // 貼邊時讓圓形「一半」沒入螢幕邊界。
-        //
-        // 外層容器完整容納圓形（避免未貼邊那一側的圓弧被容器裁成直邊），
-        // 再以「位置偏移」把整個容器往螢幕外推，讓圓形的一半滑出畫面。
-        // 靠右邊時容器右緣對齊螢幕右緣並向右溢出；靠左邊時對稱處理。
-        val radiusDp = dockedSizeDp / 2f
-        val dockX = if (state.dockedRightEdge) {
-            // 圓形中心落在螢幕右緣上 → 右半圓沒入螢幕外
-            (maxContainerWidthDp - radiusDp).coerceAtLeast(0f)
-        } else {
-            // 圓形中心落在螢幕左緣上 → 左半圓沒入螢幕外
-            radiusDp
+        // 貼邊時的 X/Y 位置在此獨立計算（此分支不會走下方的 Column 佈局）：
+        // 讓圓形圓心精確落在螢幕邊界上，圓形的一半沒入螢幕外、一半留在螢幕內。
+        val circleDiameterPx = with(density) { dockedSizeDp.dp.toPx() }.toInt()
+        val dockedOffsetX = EdgeDockGeometry.dockedContainerOffsetX(
+            containerWidthPx = circleDiameterPx,
+            screenWidthPx = maxContainerWidthPx.toInt(),
+            dockRight = state.dockedRightEdge,
+            circleDiameterPx = circleDiameterPx,
+        )
+        val dockedOffsetY = with(density) {
+            clampedY.dp.toPx().roundToInt()
+                .coerceIn(0, (maxContainerHeightPx - circleDiameterPx).toInt().coerceAtLeast(0))
         }
-        val dockY = clampedY.coerceIn(0f, (maxContainerHeightDp - dockedSizeDp).coerceAtLeast(0f))
 
         Box(
             modifier = modifier
                 .offset {
-                    IntOffset(
-                        with(density) { dockX.dp.toPx() }.roundToInt(),
-                        with(density) { dockY.dp.toPx() }.roundToInt(),
-                    )
+                    IntOffset(dockedOffsetX, dockedOffsetY)
                 }
                 // 容器寬度足夠容納整個圓形，避免未貼邊那一側被裁切
                 .width(dockedSizeDp.dp)

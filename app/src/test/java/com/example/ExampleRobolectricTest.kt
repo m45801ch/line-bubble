@@ -8,6 +8,10 @@ import android.net.Uri
 import android.os.Build
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -20,6 +24,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.graphics.drawable.IconCompat
@@ -54,6 +59,8 @@ import com.example.service.TestMessageSimulator
 import com.example.ui.MainUiState
 import com.example.ui.PermissionStatus
 import com.example.ui.components.DirectReplyBar
+import com.example.ui.components.EdgeDockGeometry
+import com.example.ui.components.InteractiveFloatingBubble
 import com.example.ui.components.MessageLinkDetector
 import com.example.ui.components.OnboardingStep
 import com.example.ui.screens.BubbleSettingsScreen
@@ -2635,6 +2642,140 @@ class ExampleRobolectricTest {
         assertTrue(
             "貼邊方向應維持在右邊",
             afterMessage.dockedRightEdge,
+        )
+    }
+
+    /**
+     * 貼邊氣泡的幾何計算：圓心必須精確落在螢幕邊界上，
+     * 這樣圓形才會「一半沒入」螢幕外。
+     *
+     * 這是使用者回報「沒入四分之一」的直接驗證點。
+     */
+    @Test
+    fun edgeDockGeometryPlacesCircleCenterExactlyOnScreenEdge() {
+        val screenWidth = 1080
+        val circleDiameter = 120
+        val containerWidth = circleDiameter
+
+        // 靠右邊
+        val offsetRight = EdgeDockGeometry.dockedContainerOffsetX(
+            containerWidthPx = containerWidth,
+            screenWidthPx = screenWidth,
+            dockRight = true,
+            circleDiameterPx = circleDiameter,
+        )
+        assertEquals(
+            "靠右時圓心應精確落在螢幕右緣（偏移 0）",
+            0,
+            EdgeDockGeometry.circleCenterOffsetFromEdge(
+                containerOffsetXPx = offsetRight,
+                containerWidthPx = containerWidth,
+                screenWidthPx = screenWidth,
+                dockRight = true,
+            ),
+        )
+
+        // 靠左邊
+        val offsetLeft = EdgeDockGeometry.dockedContainerOffsetX(
+            containerWidthPx = containerWidth,
+            screenWidthPx = screenWidth,
+            dockRight = false,
+            circleDiameterPx = circleDiameter,
+        )
+        assertEquals(
+            "靠左時圓心應精確落在螢幕左緣（偏移 0）",
+            0,
+            EdgeDockGeometry.circleCenterOffsetFromEdge(
+                containerOffsetXPx = offsetLeft,
+                containerWidthPx = containerWidth,
+                screenWidthPx = screenWidth,
+                dockRight = false,
+            ),
+        )
+
+        // 驗證圓形確實有一半在螢幕外
+        val circleLeft = offsetRight
+        val circleRight = offsetRight + circleDiameter
+        val visibleWidth = (screenWidth - circleLeft).coerceAtMost(circleDiameter)
+        assertEquals(
+            "靠右時應只有一半圓形留在螢幕內",
+            circleDiameter / 2,
+            visibleWidth,
+        )
+    }
+
+    /**
+     * 實際渲染貼邊氣泡，驗證圓形確實有一半位於螢幕邊界之外。
+     *
+     * 這是使用者回報「只沒入四分之一」的直接驗證點：
+     * 貼邊把手柄（圓形）的邊界框應跨越螢幕邊界，且露出在螢幕內的寬度
+     * 應約為直徑的一半。
+     */
+    @Test
+    fun edgeDockedBubbleRendersHalfOutsideScreenEdge() {
+        val dockedSizeDp = 48f
+        val screenWidthDp = 400f
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                Box(
+                    modifier = Modifier
+                        .width(screenWidthDp.dp)
+                        .height(800.dp),
+                ) {
+                    InteractiveFloatingBubble(
+                        state = com.example.service.ActiveBubbleState(
+                            conversationKey = "LINE:王小明",
+                            source = AppSource.LINE,
+                            senderName = "王小明",
+                            packageName = AppSource.LINE.primaryPackageName,
+                            latestMessage = "在嗎？",
+                            subSender = null,
+                            unreadCount = 1,
+                            avatarBitmap = null,
+                            timestamp = 1_000L,
+                            isEdgeDocked = true,
+                            dockedRightEdge = true,
+                        ),
+                        preferences = BubblePreferences(
+                            dockedSizeDp = dockedSizeDp.toInt(),
+                            showMessageContent = false,
+                        ),
+                        maxContainerWidthDp = screenWidthDp,
+                        maxContainerHeightDp = 800f,
+                        onSwipeAction = { _, _ -> },
+                        onTapBubble = {},
+                        onTapMessageText = {},
+                        onAutoHidden = {},
+                    )
+                }
+            }
+        }
+
+        val handleBounds = composeRule.onNodeWithTag("edge_dock_handle")
+            .fetchSemanticsNode()
+            .boundsInRoot
+
+        val visibleWidth = screenWidthDp - handleBounds.left
+        val diagnostics = "左=${handleBounds.left} 右=${handleBounds.right} " +
+            "上=${handleBounds.top} 露出寬度=$visibleWidth 螢幕寬=$screenWidthDp"
+
+        // 圓形容器應跨越螢幕右緣：右緣超出螢幕、且左緣在螢幕內
+        assertTrue(
+            "圓形應有部分超出螢幕右緣（$diagnostics）",
+            handleBounds.right > screenWidthDp,
+        )
+        assertTrue(
+            "圓形左緣應在螢幕內（$diagnostics）",
+            handleBounds.left >= 0f,
+        )
+
+        // 露出在螢幕內的寬度約為直徑的一半
+        assertEquals(
+            "露出在螢幕內的寬度應約為直徑的一半（$diagnostics）",
+            dockedSizeDp / 2f,
+            visibleWidth,
+            2f,
         )
     }
 

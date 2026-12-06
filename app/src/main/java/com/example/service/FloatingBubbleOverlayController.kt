@@ -21,6 +21,7 @@ import com.example.data.MessageRepository
 import com.example.data.PendingIntentStore
 import com.example.data.PreferencesRepository
 import com.example.data.SwipeDirection
+import com.example.ui.components.EdgeDockGeometry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -718,12 +719,15 @@ class FloatingBubbleOverlayController(
         // 貼邊時讓圓形「一半」沒入螢幕邊界：
         // 視窗完整容納圓形（避免未貼邊那一側被裁切），
         // 再把視窗往螢幕外推，讓圓形中心落在螢幕邊緣上。
-        val radiusPx = dockW / 2
-        managed.layoutParams.x = if (dockRight) {
-            (screenW - radiusPx).coerceAtLeast(0)
-        } else {
-            (-radiusPx).coerceAtMost(0)
-        }
+        // 與 App 內即時預覽共用同一套幾何計算（EdgeDockGeometry），
+        // 確保兩者的沒入比例完全一致。
+        val circleDiameterPx = (activePrefs.dockedSizeDp.coerceIn(32, 80) * density).toInt()
+        managed.layoutParams.x = EdgeDockGeometry.dockedContainerOffsetX(
+            containerWidthPx = dockW,
+            screenWidthPx = screenW,
+            dockRight = dockRight,
+            circleDiameterPx = circleDiameterPx,
+        )
         managed.layoutParams.y = managed.savedPreDockY.coerceIn(0, (screenH - dockH).coerceAtLeast(0))
         managed.view.alpha = (activePrefs.dockedOpacityPercent / 100f).coerceIn(0.15f, 1f)
         try {
