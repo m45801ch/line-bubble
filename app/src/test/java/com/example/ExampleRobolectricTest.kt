@@ -23,9 +23,11 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.AppDatabase
 import com.example.data.AppSource
 import com.example.data.AttachmentKind
+import com.example.data.AttachmentStore
 import com.example.data.AvatarStore
 import com.example.data.BubblePreferences
 import com.example.data.BubbleSwipeAction
+import com.example.data.IncomingAttachment
 import com.example.data.IncomingMessagePayload
 import com.example.data.MessageRecord
 import com.example.data.MessageRepository
@@ -1481,6 +1483,39 @@ class ExampleRobolectricTest {
         assertEquals("sample.jpg", stored.attachmentPath)
         assertEquals(AttachmentKind.PHOTO, stored.attachmentKind)
         assertEquals(800, stored.attachmentWidth)
+    }
+
+    @Test
+    fun attachmentStoreCompressesPhotoAndKeepsStickerAlpha() = runTest {
+        val dir = File(context.cacheDir, "attachment-test-${System.nanoTime()}")
+        val store = AttachmentStore(context, dir)
+        val photo = Bitmap.createBitmap(2000, 1000, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.RED)
+        }
+        val preparedPhoto = store.prepare(
+            IncomingAttachment(bitmap = photo, mimeType = "image/jpeg", kind = AttachmentKind.PHOTO),
+        )
+        assertNotNull(preparedPhoto)
+        assertEquals(1600, preparedPhoto!!.width)
+        assertEquals(800, preparedPhoto.height)
+        assertEquals("image/jpeg", preparedPhoto.mimeType)
+
+        val sticker = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.TRANSPARENT)
+        }
+        val preparedSticker = store.prepare(
+            IncomingAttachment(bitmap = sticker, mimeType = "image/png", kind = AttachmentKind.STICKER),
+        )
+        assertNotNull(preparedSticker)
+        assertEquals(AttachmentKind.STICKER, preparedSticker!!.kind)
+        assertEquals("image/png", preparedSticker.mimeType)
+        assertEquals(512, preparedSticker.width)
+
+        val path = store.write(preparedSticker)
+        assertNotNull(path)
+        assertTrue(File(dir, path!!).exists())
+        store.delete(path)
+        assertFalse(File(dir, path).exists())
     }
 }
 
