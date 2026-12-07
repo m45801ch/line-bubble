@@ -2,7 +2,12 @@
 
 一款專為 Android 設計的 **LINE / LINE WORKS 本機連環訊息預覽與懸浮氣泡工具**。在不打開原版聊天室（不觸發「已讀」）的情況下，於通知列或畫面懸浮氣泡中即時查看完整對話內容，所有紀錄僅保留於本機端，確保對話隱私安全。
 
----
+<img width="1200" height="2670" alt="Screenshot_2026-12-07-20-07-06-526_com aistudio linepreview kxrqmw" src="https://github.com/user-attachments/assets/32ec0b51-f196-4a1c-9108-608157592dd5" />
+<img width="1200" height="2670" alt="Screenshot_2026-12-07-20-07-00-688_com aistudio linepreview kxrqmw" src="https://github.com/user-attachments/assets/9b236b83-d05f-4b2d-a0b7-1f35b1749a47" />
+<img width="1200" height="2670" alt="Screenshot_2026-12-07-20-08-51-321_com teslacoilsw launcher" src="https://github.com/user-attachments/assets/e4fe04bf-5b4b-4fd0-8aae-531354aff74a" />
+<img width="1200" height="2670" alt="Screenshot_2026-12-07-20-07-29-075_com aistudio linepreview kxrqmw" src="https://github.com/user-attachments/assets/1a06d062-eedf-4b4f-828f-19e75458d35f" />
+
+
 
 ## 核心功能一覽
 
