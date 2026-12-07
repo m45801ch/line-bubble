@@ -237,17 +237,20 @@ fun SenderAvatar(
             }
         }
 
-        // Bottom-right corner badge dot (group violet vs LINE green vs WORKS blue)
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .size(16.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(2.dp)
-                .clip(CircleShape)
-                .background(badgeColor),
-        )
+        // 來源圓點：只在 LINE WORKS 個人訊息顯示（需要與 LINE 區分）；
+        // LINE 個人訊息與群組訊息不顯示，避免在多數都是 LINE 的畫面中造成干擾。
+        if (!isGroupChat && source == AppSource.LINE_WORKS) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(brand.worksAccent),
+            )
+        }
     }
 }
 

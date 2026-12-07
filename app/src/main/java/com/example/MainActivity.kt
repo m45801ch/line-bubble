@@ -39,10 +39,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BubbleChart
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsPaused
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.BubbleChart
+import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.NotificationsPaused
@@ -71,9 +74,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -115,6 +120,7 @@ private const val ROUTE_INBOX = "inbox"
 private const val ROUTE_BUBBLE = "bubble"
 private const val ROUTE_CHAT_CONTROLS = "chat_controls"
 private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_ABOUT = "about"
 private const val ROUTE_DETAIL = "detail/{conversationKey}"
 
 class MainActivity : ComponentActivity() {
@@ -176,63 +182,72 @@ fun LinePreviewRoot(
     // 首次安裝的權限導覽：未完成且尚未略過時顯示
     var onboardingStep by remember { mutableStateOf<OnboardingStep?>(null) }
     var onboardingStarted by remember { mutableStateOf(false) }
+    // 使用者按「完成／略過／我知道了」後，必須徹底停止導覽的狀態重算，
+    // 否則 onboardingStep 被清成 null 時，下面的 LaunchedEffect 會依「是否看過」重新推導，
+    // 把步驟又設回前面的階段，形成無限循環（看起來像按鈕沒反應）。
+    var onboardingDismissed by remember { mutableStateOf(false) }
 
     // 必須等偏好設定載入完成（isLoading == false）才能判斷是否顯示導覽。
     // 否則 uiState 仍是 initialValue（preferences.onboardingCompleted 預設為 false），
     // 會誤判成「未完成」而反覆跳出導覽。
     LaunchedEffect(uiState.isLoading, uiState.preferences.onboardingCompleted) {
-        if (uiState.isLoading) return@LaunchedEffect
+        if (uiState.isLoading || onboardingDismissed) return@LaunchedEffect
         if (!onboardingStarted && !uiState.preferences.onboardingCompleted) {
             onboardingStarted = true
             onboardingStep = OnboardingStep.NOTIFICATION_ACCESS
         }
     }
 
-    // 使用者只要完成任一步驟（或按「完成」／「略過」），就記住不再顯示導覽。
+    // 使用者只要看過任一步驟（或按「完成」／「略過」），就記住不再顯示導覽。
     // 若等到最後一步才記錄，使用者中途離開 App 後下次啟動會重新看到導覽。
-    LaunchedEffect(onboardingStep) {
-        if (onboardingStep != null) {
-            viewModel.completeOnboarding()
-        }
-    }
+    // 這項記錄直接放在下面的步驟計算 effect 內，避免另設以 onboardingStep
+    // 為 key 的 effect（會自我觸發形成無限迴圈，畫面不停閃爍）。
 
     // 導覽一律跳到「第一個尚未完成的步驟」。
     //
-    // 使用者若已經授予通知存取權／顯示通知／顯示在上層，進入導覽時會直接略過該步，
-    // 不會停在已經授權的步驟上（例如已經全部授權卻卡在「切換到懸浮氣泡分頁」）。
-    //
-    // 「切換到懸浮氣泡分頁」是教學步驟而非權限步驟，只有在使用者按下「我知道了」
-    // 後才會前進；因此計算下一步時需把它排除在「已完成」之外。
+    // 關鍵：這個 effect 的 key **不可**包含 onboardingStep，因為 effect 內部會設定
+    // onboardingStep，會造成自我觸發的無限迴圈（畫面不停閃爍）。
+    // 因此改以「目前步驟」記在 rememberUpdatedState 中讀取，
+    // key 只放真正會影響判斷的外部狀態（權限授予狀態）。
+    val currentStepState = rememberUpdatedState(onboardingStep)
     LaunchedEffect(
         uiState.isLoading,
-        onboardingStep,
+        onboardingDismissed,
         uiState.permissionStatus.notificationListenerGranted,
         uiState.permissionStatus.postNotificationsGranted,
         uiState.permissionStatus.overlayPermissionGranted,
     ) {
-        if (uiState.isLoading) return@LaunchedEffect
+        if (uiState.isLoading || onboardingDismissed) return@LaunchedEffect
         val perms = uiState.permissionStatus
+        val currentStep = currentStepState.value
 
         // 使用者已看過教學步驟（曾經停留在 BUBBLE_TAB）→ 直接跳到最後一個權限步驟。
-        val alreadySeenBubbleStep = onboardingStep == OnboardingStep.BUBBLE_TAB ||
-            onboardingStep == OnboardingStep.OVERLAY_PERMISSION
+        val alreadySeenBubbleStep = currentStep == OnboardingStep.BUBBLE_TAB ||
+            currentStep == OnboardingStep.OVERLAY_PERMISSION ||
+            currentStep == OnboardingStep.BACKGROUND_TIPS
+        // 背景設定是最後一個教學步驟，按「我知道了」即結束導覽
+        val alreadySeenBackgroundTips = currentStep == OnboardingStep.BACKGROUND_TIPS
 
         val nextStep = OnboardingStep.nextStep(
             notificationListenerGranted = perms.notificationListenerGranted,
             postNotificationsGranted = perms.postNotificationsGranted,
             overlayPermissionGranted = perms.overlayPermissionGranted,
             alreadySeenBubbleStep = alreadySeenBubbleStep,
+            alreadySeenBackgroundTips = alreadySeenBackgroundTips,
         )
 
         if (nextStep == null) {
             // 所有權限都已授予且教學步驟也看過 → 結束導覽。
+            onboardingDismissed = true
             viewModel.completeOnboarding()
             onboardingStep = null
             return@LaunchedEffect
         }
 
-        if (onboardingStep != nextStep) {
+        if (currentStep != nextStep) {
             onboardingStep = nextStep
+            // 使用者已看過目前這個步驟 → 記住，避免下次啟動重複顯示
+            viewModel.completeOnboarding()
         }
     }
 
@@ -455,6 +470,7 @@ fun LinePreviewRoot(
                                             onRequestNotificationAccess = openListenerSettings,
                                             onRequestPostNotification = requestPostNotifications,
                                             onTriggerSampleBursts = viewModel::triggerBothTestBursts,
+                                            onCheckUpdate = { openExternalUrl(context, "https://github.com/m45801ch/line-bubble/releases") },
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxHeight(),
@@ -603,6 +619,26 @@ fun LinePreviewRoot(
                                     }
                                 }
 
+                                ROUTE_ABOUT -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .widthIn(max = 640.dp)
+                                            .align(Alignment.Center),
+                                    ) {
+                                        com.example.ui.screens.AboutScreen(
+                                            versionName = BuildConfig.VERSION_NAME,
+                                            onBack = { currentTab = ROUTE_INBOX },
+                                            onOpenGithub = {
+                                                openExternalUrl(
+                                                    context,
+                                                    "https://github.com/m45801ch/line-bubble",
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+
                                 else -> {
                                     Box(
                                         modifier = Modifier
@@ -670,7 +706,8 @@ fun LinePreviewRoot(
                 val isTopLevelRoute = currentRoute == ROUTE_INBOX ||
                     currentRoute == ROUTE_BUBBLE ||
                     currentRoute == ROUTE_CHAT_CONTROLS ||
-                    currentRoute == ROUTE_SETTINGS
+                    currentRoute == ROUTE_SETTINGS ||
+                    currentRoute == ROUTE_ABOUT
 
                 LaunchedEffect(pendingDeepLinkKey) {
                     if (!pendingDeepLinkKey.isNullOrBlank()) {
@@ -752,6 +789,7 @@ fun LinePreviewRoot(
                                         onRequestNotificationAccess = openListenerSettings,
                                         onRequestPostNotification = requestPostNotifications,
                                         onTriggerSampleBursts = viewModel::triggerBothTestBursts,
+                                        onCheckUpdate = { openExternalUrl(context, "https://github.com/m45801ch/line-bubble/releases") },
                                     )
                                 }
 
@@ -867,6 +905,19 @@ fun LinePreviewRoot(
                                 )
                             }
 
+                            composable(ROUTE_ABOUT) {
+                                com.example.ui.screens.AboutScreen(
+                                    versionName = BuildConfig.VERSION_NAME,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenGithub = {
+                                        openExternalUrl(
+                                            context,
+                                            "https://github.com/m45801ch/line-bubble",
+                                        )
+                                    },
+                                )
+                            }
+
                             composable(
                                 route = ROUTE_DETAIL,
                                 arguments = listOf(navArgument("conversationKey") { type = NavType.StringType }),
@@ -958,10 +1009,29 @@ fun LinePreviewRoot(
                             }
                             }
 
-                            // 首次安裝的權限導覽橫幅
+                            // 首次安裝的權限導覽：使用 Dialog（獨立視窗、最高 z-order），
+                            // 避免被任何全螢幕元件覆蓋而導致按鈕按不到。
                             val currentOnboardingStep = onboardingStep
                             if (currentOnboardingStep != null) {
-                                OnboardingGuide(
+                                androidx.compose.ui.window.Dialog(
+                                    onDismissRequest = {
+                                        onboardingDismissed = true
+                                        viewModel.completeOnboarding()
+                                        onboardingStep = null
+                                    },
+                                    properties = androidx.compose.ui.window.DialogProperties(
+                                        dismissOnBackPress = true,
+                                        dismissOnClickOutside = false,
+                                        usePlatformDefaultWidth = false,
+                                    ),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 12.dp, vertical = 16.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        OnboardingGuide(
                                     step = currentOnboardingStep,
                                     notificationAccessGranted = uiState.permissionStatus.notificationListenerGranted,
                                     postNotificationsGranted = uiState.permissionStatus.postNotificationsGranted,
@@ -977,18 +1047,36 @@ fun LinePreviewRoot(
                                         onboardingStep = OnboardingStep.OVERLAY_PERMISSION
                                     },
                                     onGrantOverlayPermission = openOverlaySettings,
+                                    onOpenBatterySettings = {
+                                        runCatching {
+                                            val intent = Intent(
+                                                android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                            ).apply {
+                                                data = Uri.parse("package:${context.packageName}")
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            context.startActivity(intent)
+                                        }.onFailure {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "此裝置不支援直接開啟電池設定，請至系統設定自行調整",
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    },
                                     onFinish = {
+                                        onboardingDismissed = true
                                         viewModel.completeOnboarding()
                                         onboardingStep = null
                                     },
                                     onSkip = {
+                                        onboardingDismissed = true
                                         viewModel.completeOnboarding()
                                         onboardingStep = null
                                     },
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(16.dp),
-                                )
+                                    )
+                                    }
+                                }
                             }
                         }
                     }
@@ -997,7 +1085,8 @@ fun LinePreviewRoot(
         }
 
         // In-App Floating Bubbles fallback (supports free-drag, edge-docking, and multi-sender independent bubbles)
-        if (inAppBubbles.isNotEmpty()) {
+        // 首次安裝導覽期間不渲染：此層是全螢幕 Box，會覆蓋並攔截導覽按鈕的觸控事件。
+        if (inAppBubbles.isNotEmpty() && onboardingStep == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1022,6 +1111,28 @@ fun LinePreviewRoot(
     }
 }
 
+/**
+ * 建立「意見反饋」郵件 Intent。
+ *
+ * 使用 ACTION_SENDTO + mailto，交由系統的慣用郵件 App 處理，
+ * App 本身不申請 INTERNET 權限、不碰網路。
+ */
+private fun buildFeedbackIntent(): Intent =
+    com.example.ui.components.FeedbackEmail.buildIntent(
+        versionName = BuildConfig.VERSION_NAME,
+        versionCode = BuildConfig.VERSION_CODE,
+    )
+
+/** 用瀏覽器開啟外部網址（不需 INTERNET 權限）。 */
+private fun openExternalUrl(context: android.content.Context, url: String) {
+    runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+}
+
 @Composable
 private fun LeftAppDrawerContent(
     uiState: MainUiState,
@@ -1030,6 +1141,7 @@ private fun LeftAppDrawerContent(
     onToggleMasterEnabled: (Boolean) -> Unit,
 ) {
     val masterEnabled = uiState.preferences.masterEnabled
+    val drawerContext = androidx.compose.ui.platform.LocalContext.current
     val totalUnread = remember(uiState.conversations) {
         uiState.conversations.sumOf { it.unreadCount }
     }
@@ -1046,21 +1158,62 @@ private fun LeftAppDrawerContent(
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = 16.dp),
         ) {
-            // Drawer App Header
-            Column(
+            // Drawer App Header：標題與「檢查更新」同一行，不換行
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                androidx.compose.foundation.Image(
+                    // 必須使用點陣圖資源（PNG）；mipmap/ic_launcher 是 adaptive icon XML，
+                    // painterResource 不支援，會在啟動時拋例外導致閃退。
+                    painter = androidx.compose.ui.res.painterResource(R.drawable.ic_launcher_art),
+                    contentDescription = stringResource(R.string.app_name),
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(7.dp)),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        openExternalUrl(
+                            drawerContext,
+                            "https://github.com/m45801ch/line-bubble/releases",
+                        )
+                    },
+                    modifier = Modifier.testTag("drawer_check_update_button"),
+                ) {
+                    Text(
+                        text = "檢查更新",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                }
+            }
+            // 版本號與「純本機運作」同一行（已移除重複的已儲存數量）
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "V${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = "V${BuildConfig.VERSION_NAME} • 純本機運作 • 已儲存 ${uiState.totalMessageCount} / ${uiState.maxRetentionCount} 則",
+                    text = "純本機運作",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1213,30 +1366,48 @@ private fun LeftAppDrawerContent(
                     .testTag("nav_settings_tab"),
             )
 
-            Spacer(modifier = Modifier.weight(1f))
-
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                color = MaterialTheme.colorScheme.outlineVariant,
-            )
-            Row(
+            NavigationDrawerItem(
+                selected = selectedRoute == ROUTE_ABOUT,
+                onClick = { onSelectRoute(ROUTE_ABOUT) },
+                icon = {
+                    Icon(
+                        imageVector = if (selectedRoute == ROUTE_ABOUT) Icons.Rounded.Info else Icons.Outlined.Info,
+                        contentDescription = "關於",
+                    )
+                },
+                label = { Text("關於") },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "操作小技巧",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                HelpIconButton(
-                    title = "操作小技巧",
-                    description = "• 長按任一聊天室卡片可快速開啟 LINE、切換該聊天室的增強通知或刪除本機歷史紀錄。\n• 長按懸浮小氣泡約 1 秒（震動解鎖後），即可拖曳移動氣泡的位置，放開後會自動記住最後停放的位置。",
-                    testTag = "help_drawer_tips",
-                )
-            }
+                    .padding(NavigationDrawerItemDefaults.ItemPadding)
+                    .testTag("nav_about_tab"),
+            )
+
+            // 意見反饋：開啟慣用郵件 App（mailto，不需 INTERNET 權限）
+            NavigationDrawerItem(
+                selected = false,
+                onClick = {
+                    runCatching {
+                        drawerContext.startActivity(buildFeedbackIntent())
+                    }.onFailure {
+                        android.widget.Toast.makeText(
+                            drawerContext,
+                            "尚未安裝郵件應用程式",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Feedback,
+                        contentDescription = "意見反饋",
+                    )
+                },
+                label = { Text("意見反饋") },
+                modifier = Modifier
+                    .padding(NavigationDrawerItemDefaults.ItemPadding)
+                    .testTag("nav_feedback_item"),
+            )
+
+            Spacer(modifier = Modifier.weight(1f))
         }
     }
 }

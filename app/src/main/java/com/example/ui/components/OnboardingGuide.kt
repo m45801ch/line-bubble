@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -52,7 +56,10 @@ enum class OnboardingStep {
     BUBBLE_TAB,
 
     /** 步驟四：授予「顯示在其他應用程式上層」。 */
-    OVERLAY_PERMISSION;
+    OVERLAY_PERMISSION,
+
+    /** 步驟五：教學「避免 App 在背景被系統關閉」。 */
+    BACKGROUND_TIPS;
 
     companion object {
         /**
@@ -69,11 +76,13 @@ enum class OnboardingStep {
             postNotificationsGranted: Boolean,
             overlayPermissionGranted: Boolean,
             alreadySeenBubbleStep: Boolean,
+            alreadySeenBackgroundTips: Boolean = true,
         ): OnboardingStep? = when {
             !notificationListenerGranted -> NOTIFICATION_ACCESS
             !postNotificationsGranted -> POST_NOTIFICATIONS
             alreadySeenBubbleStep && !overlayPermissionGranted -> OVERLAY_PERMISSION
             !overlayPermissionGranted -> BUBBLE_TAB
+            !alreadySeenBackgroundTips -> BACKGROUND_TIPS
             else -> null
         }
     }
@@ -99,6 +108,8 @@ fun OnboardingGuide(
     onGrantPostNotifications: () -> Unit,
     onGoToBubbleTab: () -> Unit,
     onGrantOverlayPermission: () -> Unit,
+    /** 前往系統電池最佳化設定（略過電池白名單的引導）。 */
+    onOpenBatterySettings: () -> Unit = {},
     onFinish: () -> Unit,
     onSkip: () -> Unit,
     modifier: Modifier = Modifier,
@@ -110,6 +121,8 @@ fun OnboardingGuide(
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            // 整體高度上限：避免在矮螢幕上按鈕被推出畫面而按不到
+            .heightIn(max = 520.dp)
             .testTag("onboarding_guide"),
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(18.dp),
@@ -165,7 +178,7 @@ fun OnboardingGuide(
                 }
             }
 
-            val (icon, title, description, actionLabel, onAction, actionDone) = when (step) {
+            val content = when (step) {
                 OnboardingStep.NOTIFICATION_ACCESS -> {
                     val granted = notificationAccessGranted
                     OnboardingStepContent(
@@ -222,6 +235,24 @@ fun OnboardingGuide(
                         done = granted,
                     )
                 }
+
+                OnboardingStep.BACKGROUND_TIPS -> OnboardingStepContent(
+                    icon = Icons.Rounded.BatterySaver,
+                    title = "5. 避免 App 在背景被關閉",
+                    description = buildString {
+                        append("訊息通知需要 App 持續在背景執行，否則會收不到訊息。請設定：\n")
+                        append("① 電池／省電策略 →「不受限制」。\n")
+                        append("② 多任務畫面將本 App「上鎖」，避免被清除。\n")
+                        append("③ 不要按「強制停止」；若按過需重新開啟 App。\n")
+                        append("④ 手機若有「自動啟動」設定，請一併允許。\n")
+                        append("⑤ 避免省電類 App 自動殺掉背景程式。")
+                    },
+                    actionLabel = "我知道了",
+                    onAction = onFinish,
+                    done = false,
+                    secondaryActionLabel = "電池設定",
+                    onSecondaryAction = onOpenBatterySettings,
+                )
             }
 
             Row(
@@ -233,29 +264,36 @@ fun OnboardingGuide(
                     modifier = Modifier
                         .size(40.dp)
                         .background(
-                            color = if (actionDone) brand.lineContainer else brand.warningContainer,
+                            color = if (content.done) brand.lineContainer else brand.warningContainer,
                             shape = RoundedCornerShape(12.dp),
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = if (actionDone) Icons.Rounded.CheckCircle else icon,
+                        imageVector = if (content.done) Icons.Rounded.CheckCircle else content.icon,
                         contentDescription = null,
-                        tint = if (actionDone) brand.onLineContainer else brand.onWarningContainer,
+                        tint = if (content.done) brand.onLineContainer else brand.onWarningContainer,
                         modifier = Modifier.size(22.dp),
                     )
                 }
 
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        // 說明文字可能很長（背景設定有 5 點），
+                        // 限制高度並可捲動，確保下方的按鈕永遠留在畫面內可點擊。
+                        .heightIn(max = 300.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
                     Text(
-                        text = title,
+                        text = content.title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = description,
+                        text = content.description,
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -266,19 +304,19 @@ fun OnboardingGuide(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (actionDone) {
+                if (content.done) {
                     Button(
-                        onClick = onAction,
+                        onClick = content.onAction,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("onboarding_action_button"),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text(actionLabel)
+                        Text(content.actionLabel)
                     }
                 } else {
                     Button(
-                        onClick = onAction,
+                        onClick = content.onAction,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("onboarding_action_button"),
@@ -288,18 +326,27 @@ fun OnboardingGuide(
                         ),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text(actionLabel)
+                        Text(content.actionLabel)
                     }
                 }
 
                 OutlinedButton(
-                    onClick = onFinish,
+                    onClick = {
+                        if (content.secondaryActionLabel != null && content.onSecondaryAction != null) {
+                            content.onSecondaryAction!!()
+                        } else {
+                            onFinish()
+                        }
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("onboarding_finish_button"),
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text("完成")
+                    Text(
+                        content.secondaryActionLabel ?: "完成",
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -313,4 +360,6 @@ private data class OnboardingStepContent(
     val actionLabel: String,
     val onAction: () -> Unit,
     val done: Boolean,
+    val secondaryActionLabel: String? = null,
+    val onSecondaryAction: (() -> Unit)? = null,
 )

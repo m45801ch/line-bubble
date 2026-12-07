@@ -549,6 +549,10 @@ class BubbleOverlayView(
         private var unreadCount: Int = 1
         private var avatarBitmap: Bitmap? = null
         private var isGroupChat: Boolean = false
+        private val isDark: Boolean = (
+            context.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK
+            ) == android.content.res.Configuration.UI_MODE_NIGHT_YES
 
         private val density = context.resources.displayMetrics.density
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -610,11 +614,12 @@ class BubbleOverlayView(
 
             initialPaint.textSize = (radius * 0.72f).coerceAtLeast(12f * density)
 
-            val accent = when {
-                isGroupChat -> 0xFF7C3AED.toInt()
-                source == AppSource.LINE -> PreviewNotificationManager.COLOR_LINE_GREEN
-                else -> PreviewNotificationManager.COLOR_WORKS_BLUE
-            }
+            // 外框與來源圓點共用同一顏色：個人綠 / 群組淡紫 / LINE WORKS 水藍
+            val accent = com.example.ui.components.BubbleAccentColor.argb(
+                isGroup = isGroupChat,
+                source = source,
+                isDark = isDark,
+            )
 
             bgPaint.color = accent
             canvas.drawCircle(cx, cy, radius, bgPaint)
@@ -681,6 +686,10 @@ class BubbleOverlayView(
         private var dockRight: Boolean = false
         private var dockedSizeDp: Int = 46
         private var isGroupChat: Boolean = false
+        private val isDark: Boolean = (
+            context.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK
+            ) == android.content.res.Configuration.UI_MODE_NIGHT_YES
 
         private val density = context.resources.displayMetrics.density
         private val edgePadPx = 3f * density
@@ -783,11 +792,12 @@ class BubbleOverlayView(
             // 因此圓心恰好落在螢幕邊緣上，圓形的一半沒入螢幕外，
             // 而未貼邊那一側的圓弧因視窗完整容納圓形而不會被裁切。
             val cx = width / 2f
-            val accent = when {
-                isGroupChat -> 0xFF7C3AED.toInt()
-                source == AppSource.LINE -> PreviewNotificationManager.COLOR_LINE_GREEN
-                else -> PreviewNotificationManager.COLOR_WORKS_BLUE
-            }
+            // 外框與來源圓點共用同一顏色：個人綠 / 群組淡紫 / LINE WORKS 水藍
+            val accent = com.example.ui.components.BubbleAccentColor.argb(
+                isGroup = isGroupChat,
+                source = source,
+                isDark = isDark,
+            )
 
             bgPaint.color = accent
             canvas.drawCircle(cx, cy, radius, bgPaint)

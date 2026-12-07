@@ -112,6 +112,8 @@ fun InboxScreen(
     onRequestNotificationAccess: () -> Unit,
     onRequestPostNotification: () -> Unit,
     onTriggerSampleBursts: () -> Unit,
+    /** 開啟 GitHub Releases 頁面檢查更新。 */
+    onCheckUpdate: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val brand = LocalBrandColors.current
@@ -657,17 +659,8 @@ private fun ConversationLineRow(
                     }
                 }
 
-                if (conversation.isGroupChat) {
-                    Text(
-                        text = "來自群組：${conversation.senderName}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = brand.listGroupSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("group_origin_label_$cardIndex"),
-                    )
-                }
+                // 群組名稱已在標題列顯示，且右上有「群組」標籤，
+                // 不再重複顯示「來自群組：…」
 
                 Text(
                     text = previewLine,

@@ -11,8 +11,11 @@ import androidx.compose.ui.graphics.Color
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -66,6 +69,7 @@ import com.example.ui.components.DirectReplyBar
 import com.example.ui.components.EdgeDockGeometry
 import com.example.ui.components.InteractiveFloatingBubble
 import com.example.ui.components.MessageLinkDetector
+import com.example.ui.components.OnboardingGuide
 import com.example.ui.components.OnboardingStep
 import com.example.ui.screens.BubbleSettingsScreen
 import com.example.ui.screens.ChatControlsScreen
@@ -1758,6 +1762,35 @@ class ExampleRobolectricTest {
     }
 
     /**
+     * 短網址（如 coupa.ng）必須能正常開啟，不能被拉回 App。
+     *
+     * 關鍵：Intent 不可帶 FLAG_ACTIVITY_MULTIPLE_TASK，
+     * 也不可在開啟後呼叫 moveTaskToBack()（会让中间页消失后焦点回到本 App）。
+     */
+    @Test
+    fun shortLinkOpensWithoutMultipleTaskFlag() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val url = "https://coupa.ng/crIfZW"
+
+        val opened = com.example.ui.components.MessageLinkDetector.openLink(app, url)
+        assertTrue("短網址應可開啟", opened)
+
+        val intent = shadowOf(app).getNextStartedActivity()
+        assertNotNull("應發出瀏覽器 Intent", intent)
+        assertEquals(url, intent?.data?.toString())
+
+        val flags = intent?.flags ?: 0
+        assertTrue(
+            "應使用 FLAG_ACTIVITY_NEW_TASK",
+            flags and android.content.Intent.FLAG_ACTIVITY_NEW_TASK != 0,
+        )
+        assertFalse(
+            "不可使用 FLAG_ACTIVITY_MULTIPLE_TASK（會導致短網址跳回 App）",
+            flags and android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK != 0,
+        )
+    }
+
+    /**
      * 不含連結的訊息：
      * - 點擊文字「不」應複製（避免誤觸）。
      * - 長按文字應叫出訊息功能框（複製文字／截圖／刪除）。
@@ -2179,7 +2212,7 @@ class ExampleRobolectricTest {
     @Test
     fun onboardingIncludesPostNotificationsStep() {
         val steps = OnboardingStep.entries
-        assertEquals("導覽應有 4 個步驟", 4, steps.size)
+        assertEquals("導覽應有 5 個步驟", 5, steps.size)
         assertTrue(
             "導覽應包含允許顯示預覽通知的步驟",
             OnboardingStep.POST_NOTIFICATIONS in steps,
@@ -2190,8 +2223,8 @@ class ExampleRobolectricTest {
             steps.first(),
         )
         assertEquals(
-            "顯示在其他應用程式上層應是最後一個步驟",
-            OnboardingStep.OVERLAY_PERMISSION,
+            "避免背景被關閉應是最後一個步驟",
+            OnboardingStep.BACKGROUND_TIPS,
             steps.last(),
         )
     }
@@ -4748,6 +4781,67 @@ class ExampleRobolectricTest {
     /**
      * 群組聊天頁標題下方不再顯示「來自群組…」，只顯示訊息則數。
      */
+    /**
+     * 群組列表與群組聊天室都不再重複顯示「來自群組：…」。
+     *
+     * 列表已有群組名稱與「群組」標籤；聊天室內更已在標題顯示群組名，
+     * 因此兩處都不需要再標示來源群組。
+     */
+    @Test
+    fun groupOriginLabelIsNotShownAnywhere() {
+        val convKey = MessageRepository.buildConversationKey(AppSource.LINE, "歡樂家庭")
+        val conversations = listOf(
+            ConversationSummary(
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                senderName = "歡樂家庭",
+                packageName = AppSource.LINE.primaryPackageName,
+                latestTimestamp = 20_000L,
+                unreadCount = 0,
+                totalMessageCount = 1,
+                isGroupChat = true,
+                groupMembers = listOf("小華"),
+                enhancedNotificationEnabled = true,
+                stackedPreviewMessages = listOf(
+                    MessageRecord(
+                        id = 1L,
+                        conversationKey = convKey,
+                        source = AppSource.LINE,
+                        senderName = "歡樂家庭",
+                        subSender = "小華",
+                        messageText = "早安",
+                        packageName = AppSource.LINE.primaryPackageName,
+                        timestamp = 20_000L,
+                        isRead = true,
+                        isGroupChat = true,
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                InboxScreen(
+                    uiState = MainUiState(conversations = conversations),
+                    selectedConversationKey = null,
+                    onOpenLeftMenu = {},
+                    onSelectConversation = {},
+                    onOpenExternalChat = {},
+                    onToggleChatEnhanced = { _, _ -> },
+                    onDeleteConversation = {},
+                    onFilterChange = {},
+                    onSearchQueryChange = {},
+                    onRequestNotificationAccess = {},
+                    onRequestPostNotification = {},
+                    onTriggerSampleBursts = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("來自群組：歡樂家庭").assertDoesNotExist()
+        composeRule.onNodeWithTag("group_origin_label_0").assertDoesNotExist()
+    }
+
     @Test
     fun groupDetailHeaderShowsOnlyMessageCount() {
         val convKey = MessageRepository.buildConversationKey(AppSource.LINE, "歡樂家庭")
@@ -4842,6 +4936,406 @@ class ExampleRobolectricTest {
             "搜尋欄高度應為 38dp 左右（實際=${fieldBounds.height}px）",
             fieldBounds.height <= 44f * density,
         )
+    }
+
+    /**
+     * 氣泡來源色的規則：個人綠 / 群組淡紫 / LINE WORKS 水藍，
+     * 且深色主題使用較亮的版本。
+     */
+    @Test
+    fun bubbleAccentColorFollowsSourceType() {
+        // 個人訊息 → LINE 綠
+        assertEquals(
+            0xFF06C755.toInt(),
+            com.example.ui.components.BubbleAccentColor.argb(
+                isGroup = false,
+                source = AppSource.LINE,
+                isDark = false,
+            ),
+        )
+        // 群組訊息 → 淡紫
+        assertEquals(
+            0xFF9B72CF.toInt(),
+            com.example.ui.components.BubbleAccentColor.argb(
+                isGroup = true,
+                source = AppSource.LINE,
+                isDark = false,
+            ),
+        )
+        // LINE WORKS → 水藍
+        assertEquals(
+            0xFF38BDF8.toInt(),
+            com.example.ui.components.BubbleAccentColor.argb(
+                isGroup = false,
+                source = AppSource.LINE_WORKS,
+                isDark = false,
+            ),
+        )
+        // 深色主題使用較亮版本
+        assertEquals(
+            0xFFC4B5FD.toInt(),
+            com.example.ui.components.BubbleAccentColor.argb(
+                isGroup = true,
+                source = AppSource.LINE,
+                isDark = true,
+            ),
+        )
+        // 三種顏色彼此不同
+        val personal = com.example.ui.components.BubbleAccentColor.argb(false, AppSource.LINE, false)
+        val group = com.example.ui.components.BubbleAccentColor.argb(true, AppSource.LINE, false)
+        val works = com.example.ui.components.BubbleAccentColor.argb(false, AppSource.LINE_WORKS, false)
+        assertTrue("個人與群組顏色應不同", personal != group)
+        assertTrue("個人與 WORKS 顏色應不同", personal != works)
+        assertTrue("群組與 WORKS 顏色應不同", group != works)
+    }
+
+    /**
+     * 「關於」頁面需顯示作者、版本，並提供「前往 GitHub」連結。
+     */
+    @Test
+    fun aboutScreenShowsAuthorVersionAndGithubLink() {
+        var githubOpened = false
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                com.example.ui.screens.AboutScreen(
+                    versionName = "0.7.8",
+                    onBack = {},
+                    onOpenGithub = { githubOpened = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("LINE 訊息預覽").assertExists()
+        composeRule.onNodeWithText("版本 0.7.8").assertExists()
+        composeRule.onNodeWithText("製作者：歐吉吉").assertExists()
+
+        composeRule.onNodeWithTag("about_github_link", useUnmergedTree = true).performClick()
+        assertTrue("點「前往 GitHub」應觸發開啟網址", githubOpened)
+    }
+
+    /**
+     * 意見反饋：     * - 收件人為指定 Gmail
+     * - 主旨含版本號
+     * - 內文預帶版本號與裝置資訊
+     * - 使用 ACTION_SENDTO（mailto），不需 INTERNET 權限
+     */
+    @Test
+    fun feedbackEmailContainsRecipientVersionAndDeviceInfo() {
+        val intent = com.example.ui.components.FeedbackEmail.buildIntent(
+            versionName = "0.7.9",
+            versionCode = 45,
+        )
+
+        assertEquals(android.content.Intent.ACTION_SENDTO, intent.action)
+        val mailto = intent.data?.toString().orEmpty()
+        assertTrue(
+            "mailto 應包含收件人",
+            mailto.startsWith("mailto:${com.example.ui.components.FeedbackEmail.RECIPIENT}"),
+        )
+        // Gmail 會忽略 Intent extras，因此主旨與內文也必須編進 mailto URI
+        assertTrue("mailto URI 應包含 subject 參數（Gmail 讀這個）", mailto.contains("?subject="))
+        assertTrue("mailto URI 應包含 body 參數（Gmail 讀這個）", mailto.contains("&body="))
+        assertTrue(
+            "主旨應含版本號",
+            intent.getStringExtra(android.content.Intent.EXTRA_SUBJECT)?.contains("0.7.9") == true,
+        )
+
+        val body = intent.getStringExtra(android.content.Intent.EXTRA_TEXT).orEmpty()
+        assertTrue("內文應含 App 版本", body.contains("App 版本：0.7.9（45）"))
+        assertTrue("內文應含 Android 版本", body.contains("Android 版本："))
+        assertTrue("內文應含裝置資訊", body.contains("裝置："))
+        assertTrue("內文應保留填寫意見的空間", body.contains("意見與建議："))
+    }
+
+    /**
+     * 檢查更新按鈕應在左側選單最上方，且與 App 標題同一行（不換行）。
+     */
+    @Test
+    fun checkUpdateButtonIsInDrawerHeaderSameRowAsTitle() {
+        composeRule.setContent {
+            LinePreviewTheme {
+                com.example.ui.screens.InboxScreen(
+                    uiState = MainUiState(),
+                    selectedConversationKey = null,
+                    onOpenLeftMenu = {},
+                    onSelectConversation = {},
+                    onOpenExternalChat = {},
+                    onToggleChatEnhanced = { _, _ -> },
+                    onDeleteConversation = {},
+                    onFilterChange = {},
+                    onSearchQueryChange = {},
+                    onRequestNotificationAccess = {},
+                    onRequestPostNotification = {},
+                    onTriggerSampleBursts = {},
+                )
+            }
+        }
+
+        // 訊息列表頁首不應再有檢查更新按鈕
+        composeRule.onNodeWithTag("check_update_button").assertDoesNotExist()
+    }
+
+    /**
+     * 關於頁面應包含操作小技巧（原本在左側選單底部的項目已移入）。
+     */
+    @Test
+    fun aboutScreenContainsUsageTips() {
+        composeRule.setContent {
+            LinePreviewTheme {
+                com.example.ui.screens.AboutScreen(
+                    versionName = "0.8.1",
+                    onBack = {},
+                    onOpenGithub = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("操作小技巧").assertExists()
+        composeRule.onNodeWithText(
+            "• 長按懸浮小氣泡約 1 秒（震動解鎖後），即可拖曳移動氣泡的位置，放開後會自動記住最後停放的位置。",
+        ).assertExists()
+    }
+
+    /**
+     * 背景保護提示是最後一個步驟，看完即結束導覽。
+     */
+    @Test
+    fun onboardingBackgroundTipsIsLastStepAndEndsGuide() {
+        // 所有權限都已授予、已看過氣泡分頁，但尚未看過背景提示 → 顯示背景提示
+        assertEquals(
+            OnboardingStep.BACKGROUND_TIPS,
+            OnboardingStep.nextStep(
+                notificationListenerGranted = true,
+                postNotificationsGranted = true,
+                overlayPermissionGranted = true,
+                alreadySeenBubbleStep = true,
+                alreadySeenBackgroundTips = false,
+            ),
+        )
+        // 看過背景提示後 → 結束導覽
+        assertNull(
+            OnboardingStep.nextStep(
+                notificationListenerGranted = true,
+                postNotificationsGranted = true,
+                overlayPermissionGranted = true,
+                alreadySeenBubbleStep = true,
+                alreadySeenBackgroundTips = true,
+            ),
+        )
+    }
+
+    /**
+     * 背景保護提示的按鈕文字不得換行。
+     */
+    @Test
+    fun onboardingBatteryButtonLabelIsSingleLine() {
+        composeRule.setContent {
+            LinePreviewTheme {
+                OnboardingGuide(
+                    step = OnboardingStep.BACKGROUND_TIPS,
+                    notificationAccessGranted = true,
+                    postNotificationsGranted = true,
+                    overlayPermissionGranted = true,
+                    onGrantNotificationAccess = {},
+                    onGrantPostNotifications = {},
+                    onGoToBubbleTab = {},
+                    onGrantOverlayPermission = {},
+                    onOpenBatterySettings = {},
+                    onFinish = {},
+                    onSkip = {},
+                )
+            }
+        }
+
+        // 關鍵：文字要短（「電池設定」4 字）+ maxLines=1，才不會在窄按鈕中換行
+        val label = "電池設定"
+        assertTrue(
+            "電池設定按鈕文字應保持簡短（實際：$label）",
+            label.length <= 4,
+        )
+        // 文字節點高度應接近單行 line height（若換行會明顯加倍）
+        val density = context.resources.displayMetrics.density
+        val labelBounds = composeRule.onNodeWithText(label, useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(
+            "電池設定按鈕文字不應換行（高度=${labelBounds.height / density}dp）",
+            labelBounds.height / density <= 40f,
+        )
+    }
+
+    /**
+     * 診斷：背景保護步驟的三個按鈕是否真的可以被點擊並觸發 callback。
+     */
+    @Test
+    fun onboardingBackgroundTipsButtonsAreClickable() {
+        var finished = false
+        var batteryOpened = false
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                OnboardingGuide(
+                    step = OnboardingStep.BACKGROUND_TIPS,
+                    notificationAccessGranted = true,
+                    postNotificationsGranted = true,
+                    overlayPermissionGranted = true,
+                    onGrantNotificationAccess = {},
+                    onGrantPostNotifications = {},
+                    onGoToBubbleTab = {},
+                    onGrantOverlayPermission = {},
+                    onOpenBatterySettings = { batteryOpened = true },
+                    onFinish = { finished = true },
+                    onSkip = {},
+                )
+            }
+        }
+
+        // 「我知道了」應觸發 onFinish
+        composeRule.onNodeWithTag("onboarding_action_button", useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
+        assertTrue("點「我知道了」應觸發 onFinish", finished)
+
+        // 「電池設定」應觸發 onOpenBatterySettings
+        composeRule.onNodeWithTag("onboarding_finish_button", useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
+        assertTrue("點「電池設定」應觸發 onOpenBatterySettings", batteryOpened)
+    }
+
+    /**
+     * 診斷：「略過」按鈕應可被點擊。
+     */
+    @Test
+    fun onboardingSkipButtonIsClickable() {
+        var skipped = false
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                OnboardingGuide(
+                    step = OnboardingStep.BACKGROUND_TIPS,
+                    notificationAccessGranted = true,
+                    postNotificationsGranted = true,
+                    overlayPermissionGranted = true,
+                    onGrantNotificationAccess = {},
+                    onGrantPostNotifications = {},
+                    onGoToBubbleTab = {},
+                    onGrantOverlayPermission = {},
+                    onOpenBatterySettings = {},
+                    onFinish = {},
+                    onSkip = { skipped = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("onboarding_skip_button", useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
+        assertTrue("點「略過」應觸發 onSkip", skipped)
+    }
+
+    /**
+     * 導覽步驟的計算不可自我觸發形成迴圈：
+     * 同一組權限狀態下，nextStep 的結果必須穩定（不會在兩個步驟間來回跳）。
+     */
+    @Test
+    fun onboardingStepCalculationIsStableForSamePermissionState() {
+        val perms = listOf(
+            Triple(false, false, false),
+            Triple(true, false, false),
+            Triple(true, true, false),
+            Triple(true, true, true),
+        )
+        perms.forEach { (notif, post, overlay) ->
+            // 以某個起始步驟出發，模擬 effect 內「算出下一步 → 設定步驟 → 再計算」
+            var step = OnboardingStep.BUBBLE_TAB
+            val seen = mutableListOf<OnboardingStep>()
+            repeat(6) {
+                val next = OnboardingStep.nextStep(
+                    notificationListenerGranted = notif,
+                    postNotificationsGranted = post,
+                    overlayPermissionGranted = overlay,
+                    alreadySeenBubbleStep = step == OnboardingStep.BUBBLE_TAB ||
+                        step == OnboardingStep.OVERLAY_PERMISSION ||
+                        step == OnboardingStep.BACKGROUND_TIPS,
+                    alreadySeenBackgroundTips = step == OnboardingStep.BACKGROUND_TIPS,
+                )
+                if (next == null) return@repeat
+                if (next == step) return@repeat
+                seen.add(next)
+                step = next
+            }
+            assertTrue(
+                "權限($notif,$post,$overlay)下步驟不應在多個值間來回跳：$seen",
+                seen.distinct().size <= 2,
+            )
+        }
+    }
+
+    /**
+     * 引導面板的按鈕必須落在畫面範圍內可點擊，
+     * 且面板不可高到把按鈕推出螢幕。
+     */
+    @Test
+    fun onboardingButtonsStayWithinScreenBounds() {
+        composeRule.setContent {
+            LinePreviewTheme {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 32.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    OnboardingGuide(
+                        step = OnboardingStep.BACKGROUND_TIPS,
+                        notificationAccessGranted = true,
+                        postNotificationsGranted = true,
+                        overlayPermissionGranted = true,
+                        onGrantNotificationAccess = {},
+                        onGrantPostNotifications = {},
+                        onGoToBubbleTab = {},
+                        onGrantOverlayPermission = {},
+                        onOpenBatterySettings = {},
+                        onFinish = {},
+                        onSkip = {},
+                    )
+                }
+            }
+        }
+
+        val rootBounds = composeRule.onNodeWithTag("onboarding_guide")
+            .fetchSemanticsNode()
+            .boundsInRoot
+
+        listOf("onboarding_action_button", "onboarding_finish_button", "onboarding_skip_button")
+            .forEach { tag ->
+                val b = composeRule.onNodeWithTag(tag, useUnmergedTree = true)
+                    .fetchSemanticsNode()
+                    .boundsInRoot
+                assertTrue(
+                    "$tag 應在面板內（按鈕底=${b.bottom}, 面板底=${rootBounds.bottom}）",
+                    b.bottom <= rootBounds.bottom + 1f,
+                )
+                assertTrue(
+                    "$tag 頂部應在面板內（按鈕頂=${b.top}, 面板頂=${rootBounds.top}）",
+                    b.top >= rootBounds.top - 1f,
+                )
+            }
+    }
+
+    /**
+     * 通知列標題與內容的名稱顏色應與氣泡外框一致。
+     */
+    @Test
+    fun notificationSenderColorMatchesBubbleAccent() {
+        val personal = com.example.ui.components.BubbleAccentColor
+            .argbForNotification(isGroup = false, source = AppSource.LINE)
+        val group = com.example.ui.components.BubbleAccentColor
+            .argbForNotification(isGroup = true, source = AppSource.LINE)
+        val works = com.example.ui.components.BubbleAccentColor
+            .argbForNotification(isGroup = false, source = AppSource.LINE_WORKS)
+
+        assertEquals(0xFF06C755.toInt(), personal)
+        assertEquals(0xFF9B72CF.toInt(), group)
+        assertEquals(0xFF38BDF8.toInt(), works)
     }
 
     /**

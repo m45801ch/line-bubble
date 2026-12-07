@@ -82,6 +82,19 @@ val UnreadAccentDark = Color(0xFFFED7AA)
 val OnUnreadContainerDark = Color(0xFF431407)
 
 // ----------------------------------------------------------------------------
+// 懸浮氣泡：外框與來源圓點Color（依類型區分）
+// ----------------------------------------------------------------------------
+// 個人訊息：LINE 品牌綠
+val BubblePersonalColor = Color(0xFF06C755)
+val BubblePersonalColorDark = Color(0xFF4ADE80)
+// 群組訊息：淡紫色
+val BubbleGroupColor = Color(0xFF9B72CF)
+val BubbleGroupColorDark = Color(0xFFC4B5FD)
+// LINE WORKS：水藍色
+val BubbleWorksColor = Color(0xFF38BDF8)
+val BubbleWorksColorDark = Color(0xFF7DD3FC)
+
+// ----------------------------------------------------------------------------
 // 懸浮氣泡：發送者名稱（橘色，與訊息內容的深色文字明顯區隔）
 // ----------------------------------------------------------------------------
 // 淺色：白底氣泡上使用深橘（與白底 4.9:1，符合 WCAG AA）

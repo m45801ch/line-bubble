@@ -353,11 +353,11 @@ fun InteractiveFloatingBubble(
     )
 
     val isGroupBubble = state.isGroupChat || !state.subSender.isNullOrBlank()
-    val accent = when {
-        isGroupBubble -> brand.groupAccent
-        state.source == AppSource.LINE -> brand.lineAccent
-        else -> brand.worksAccent
-    }
+    // 外框與來源圓點共用同一個顏色：個人綠 / 群組淡紫 / LINE WORKS 水藍
+    val accent = BubbleAccentColor.color(
+        isGroup = isGroupBubble,
+        source = state.source,
+    )
 
     if (state.isEdgeDocked) {
         val dockedSizeDp = preferences.dockedSizeDp.coerceIn(32, 80)

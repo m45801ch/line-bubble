@@ -202,6 +202,27 @@ class PreviewNotificationManager(
                 },
             )
 
+        // 發送者名稱依類型著色，與懸浮氣泡外框一致：
+        // 個人 → LINE 綠 / 群組 → 亮紫 / LINE WORKS → 淺藍
+        val senderNameColor = com.example.ui.components.BubbleAccentColor
+            .argbForNotification(isGroup = isGroup, source = source)
+
+        // 對話標題（通知列主要顯示的名稱位置）著色
+        val conversationTitle = android.text.SpannableString(
+            buildString {
+                append("$badgeDot ${latest.senderName}")
+                if (isGroup) append(" · 群組")
+                if (recentMessages.size > 1) append(" (${recentMessages.size}則)")
+            },
+        )
+        conversationTitle.setSpan(
+            android.text.style.ForegroundColorSpan(senderNameColor),
+            badgeDot.length + 1,
+            badgeDot.length + 1 + latest.senderName.length,
+            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+        messagingStyle.setConversationTitle(conversationTitle)
+
         recentMessages.forEach { msg ->
             val personName = msg.subSender?.takeIf { it.isNotBlank() } ?: msg.senderName
             val senderPerson = personCache.getOrPut(personName) {
@@ -234,11 +255,36 @@ class PreviewNotificationManager(
             append(latest.messageText)
         }
 
+        // 標題：圓點 + 發送者名稱（名稱著色）
+        val titleText = android.text.SpannableString("$badgeDot ${latest.senderName}")
+        titleText.setSpan(
+            android.text.style.ForegroundColorSpan(senderNameColor),
+            badgeDot.length + 1,
+            titleText.length,
+            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+
+        // 內容：群組時把發送者名稱也著色，便於辨識誰說的
+        val collapsedSpanned = android.text.SpannableString(collapsedText)
+        latest.subSender?.let { sub ->
+            val prefix = "[共 ${recentMessages.size} 則] "
+            val start = if (recentMessages.size > 1) prefix.length else 0
+            val end = start + sub.length + 1
+            if (end <= collapsedSpanned.length) {
+                collapsedSpanned.setSpan(
+                    android.text.style.ForegroundColorSpan(senderNameColor),
+                    start,
+                    end,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+        }
+
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification_preview)
             .setColor(accentColor)
-            .setContentTitle("$badgeDot ${latest.senderName}")
-            .setContentText(collapsedText)
+            .setContentTitle(titleText)
+            .setContentText(collapsedSpanned)
             .setSubText(if (isGroup) "${source.displayName} 群組" else source.displayName)
             .setStyle(messagingStyle)
             .setWhen(latest.timestamp)

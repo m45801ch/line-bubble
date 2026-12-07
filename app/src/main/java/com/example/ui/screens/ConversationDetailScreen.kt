@@ -951,23 +951,7 @@ private fun LineChatBubbleRow(
                             color = brand.groupSecondaryText,
                         )
                     }
-                    Surface(
-                        color = brand.groupSecondaryContainer,
-                        contentColor = brand.groupSecondaryText,
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .border(0.7.dp, brand.groupBorder, RoundedCornerShape(999.dp))
-                            .testTag("detail_group_origin_badge"),
-                    ) {
-                        Text(
-                            text = "來自群組：${msg.senderName}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                        )
-                    }
+                    // 已在群組聊天室內，每則訊息不必再重複標示「來自群組」
                 }
             }
 

@@ -124,9 +124,14 @@ object MessageLinkDetector {
     /**
      * 嘗試以瀏覽器開啟指定連結。回傳是否成功開啟。
      *
-     * 重要：必須使用 [Intent.FLAG_ACTIVITY_NEW_TASK] 讓瀏覽器在獨立 task 中開啟，
-     * 否則在 Android 10+ 的背景啟動限制下，瀏覽器會被開啟後立刻又被還原回
-     * 本 App 的 task（使用者看到的就是「開了一秒又跳回來」）。
+     * 使用 [Intent.FLAG_ACTIVITY_NEW_TASK] 讓瀏覽器在獨立 task 中開啟，
+     * 以符合 Android 10+ 的背景啟動限制。
+     *
+     * 注意：**不可**使用 [Intent.FLAG_ACTIVITY_MULTIPLE_TASK]，
+     * 也**不可**在開啟後呼叫 `Activity.moveTaskToBack()`。
+     * 像 `coupa.ng` 這類短網址會先經過中間頁（橋接 Activity）再導向目標，
+     * 若同時把本 App 的 task 移到背景、又開新的 task，
+     * 中間頁消失時焦點會被拉回本 App，使用者看到的就是「開了又跳回來」。
      */
     fun openLink(context: Context, url: String): Boolean {
         val trimmed = url.trim()
@@ -134,8 +139,6 @@ object MessageLinkDetector {
         val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return false
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            // 讓瀏覽器進入獨立 task，避免回到本 App 的 task stack。
-            addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
         }
         return try {
             context.startActivity(intent)
@@ -146,18 +149,13 @@ object MessageLinkDetector {
     }
 
     /**
-     * 嘗試以瀏覽器開啟指定連結，並讓本 App 的 Activity 退到背景。
+     * 嘗試以瀏覽器開啟指定連結。
      *
-     * 若在 Activity 中呼叫，會一併把本 Activity 移出 task stack 頂端，
-     * 確保瀏覽器畫面不會被本 App 蓋住。
+     * 直接交由 [openLink] 處理，不再把本 App 的 task 推到背景
+     * （詳見 [openLink] 的說明）。
      */
     fun openLinkFromActivity(activity: Activity, url: String): Boolean {
-        val opened = openLink(activity, url)
-        if (opened) {
-            // 讓本 Activity 退到背景，讓瀏覽器停留在前景。
-            runCatching { activity.moveTaskToBack(true) }
-        }
-        return opened
+        return openLink(activity, url)
     }
 }
 
