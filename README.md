@@ -2,10 +2,11 @@
 
 一款專為 Android 設計的 **LINE / LINE WORKS 本機連環訊息預覽與懸浮氣泡工具**。在不打開原版聊天室（不觸發「已讀」）的情況下，於通知列或畫面懸浮氣泡中即時查看完整對話內容，所有紀錄僅保留於本機端，確保對話隱私安全。
 
-<img width="270" height="600" alt="Screenshot_2026-12-07-20-07-29-075_com aistudio linepreview kxrqmw_結果" src="https://github.com/user-attachments/assets/9ed00f2f-3de5-483d-87f9-6033fcc91b22" />
-
-
-
+<img width="270" height="600" alt="Screenshot_2026-12-07-20-36-23-154_com teslacoilsw launcher_結果" src="https://github.com/user-attachments/assets/2841666c-7087-476e-abba-6b85ef91864e" />
+<img width="270" height="600" alt="Screenshot_2026-12-07-20-08-51-321_com teslacoilsw launcher_結果" src="https://github.com/user-attachments/assets/7492b954-bb5b-4659-9a00-c1a9cf369cfe" />
+<img width="270" height="600" alt="Screenshot_2026-12-07-20-07-29-075_com aistudio linepreview kxrqmw_結果" src="https://github.com/user-attachments/assets/38c0e0ae-f93c-4a29-af24-499fbffe2429" />
+<img width="270" height="600" alt="Screenshot_2026-12-07-20-07-06-526_com aistudio linepreview kxrqmw_結果" src="https://github.com/user-attachments/assets/c64a5075-1a4e-4a85-9530-2f47b1cb34a2" />
+<img width="270" height="600" alt="Screenshot_2026-12-07-20-07-00-688_com aistudio linepreview kxrqmw_結果" src="https://github.com/user-attachments/assets/2c4a8142-2c9a-4c1f-bdd4-f8bbf9deb138" />
 
 ## 核心功能一覽
 
