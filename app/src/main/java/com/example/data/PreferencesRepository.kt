@@ -44,8 +44,19 @@ enum class ThemeMode {
     }
 }
 
-data class UserPreferences(
-    val masterEnabled: Boolean = true,
+/** 歷史訊息保留時長的設定範圍。 */
+enum class RetentionScope(val displayName: String) {
+    /** LINE 一對一聊天。 */
+    PERSONAL("個人"),
+
+    /** LINE 群組聊天。 */
+    GROUP("群組"),
+
+    /** LINE WORKS（個人與群組共用同一個設定）。 */
+    WORKS("LINE WORKS"),
+}
+
+data class UserPreferences(    val masterEnabled: Boolean = true,
     val captureLineEnabled: Boolean = true,
     val captureLineWorksEnabled: Boolean = true,
     val captureGroupsEnabled: Boolean = true,
@@ -59,10 +70,63 @@ data class UserPreferences(
     val capturedLineSoundUri: String? = null,
     val capturedWorksSoundUri: String? = null,
     val historyRetentionHours: Int = 0,
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val onboardingCompleted: Boolean = false,
+    /** 個人（LINE 一對一）保留時長；-1 表示跟隨「全部」。 */
+    val retentionPersonalHours: Int = RETENTION_FOLLOW_GLOBAL,
+    /** 群組（LINE 群組）保留時長；-1 表示跟隨「全部」。 */
+    val retentionGroupHours: Int = RETENTION_FOLLOW_GLOBAL,
+    /** LINE WORKS（個人＋群組）保留時長；-1 表示跟隨「全部」。 */
+    val retentionWorksHours: Int = RETENTION_FOLLOW_GLOBAL,
+    /** 本機最多保留的訊息則數；超過時自動淘汰最舊的訊息。 */
+    val maxRetainedMessages: Int = DEFAULT_MAX_RETAINED_MESSAGES,
+    /** 個人（LINE 一對一）則數上限；-1 表示跟隨「全部」。 */
+    val maxRetainedPersonalMessages: Int = RETENTION_FOLLOW_GLOBAL,
+    /** 群組（LINE 群組）則數上限；-1 表示跟隨「全部」。 */
+    val maxRetainedGroupMessages: Int = RETENTION_FOLLOW_GLOBAL,
+    /** LINE WORKS 則數上限；-1 表示跟隨「全部」。 */
+    val maxRetainedWorksMessages: Int = RETENTION_FOLLOW_GLOBAL,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,    val onboardingCompleted: Boolean = false,
     val bubble: BubblePreferences = BubblePreferences(),
-)
+) {
+    /** 個人聊天實際生效的保留時長（小時，0 = 不限）。 */
+    val effectivePersonalRetentionHours: Int
+        get() = retentionPersonalHours.takeIf { it >= 0 } ?: historyRetentionHours
+
+    /** 群組聊天實際生效的保留時長（小時，0 = 不限）。 */
+    val effectiveGroupRetentionHours: Int
+        get() = retentionGroupHours.takeIf { it >= 0 } ?: historyRetentionHours
+
+    /** LINE WORKS 實際生效的保留時長（小時，0 = 不限）。 */
+    val effectiveWorksRetentionHours: Int
+        get() = retentionWorksHours.takeIf { it >= 0 } ?: historyRetentionHours
+
+    /** 是否三個類別都跟隨「全部」設定。 */
+    val allRetentionFollowGlobal: Boolean
+        get() = retentionPersonalHours < 0 && retentionGroupHours < 0 && retentionWorksHours < 0
+
+    /** 個人聊天實際生效的則數上限。 */
+    val effectivePersonalMaxMessages: Int
+        get() = maxRetainedPersonalMessages.takeIf { it >= 0 } ?: maxRetainedMessages
+
+    /** 群組聊天實際生效的則數上限。 */
+    val effectiveGroupMaxMessages: Int
+        get() = maxRetainedGroupMessages.takeIf { it >= 0 } ?: maxRetainedMessages
+
+    /** LINE WORKS 實際生效的則數上限。 */
+    val effectiveWorksMaxMessages: Int
+        get() = maxRetainedWorksMessages.takeIf { it >= 0 } ?: maxRetainedMessages
+
+    companion object {
+        /** 表示「跟隨全部設定」。 */
+        const val RETENTION_FOLLOW_GLOBAL = -1
+
+        /** 預設最多保留的訊息則數（與舊版行為一致）。 */
+        const val DEFAULT_MAX_RETAINED_MESSAGES = 300
+
+        /** 可設定的訊息則數範圍。 */
+        const val MIN_MAX_RETAINED_MESSAGES = 50
+        const val MAX_MAX_RETAINED_MESSAGES = 5000
+    }
+}
 
 class PreferencesRepository(private val context: Context) {
 
@@ -81,6 +145,13 @@ class PreferencesRepository(private val context: Context) {
         val CAPTURED_LINE_SOUND_URI = stringPreferencesKey("captured_line_sound_uri")
         val CAPTURED_WORKS_SOUND_URI = stringPreferencesKey("captured_works_sound_uri")
         val HISTORY_RETENTION_HOURS = intPreferencesKey("history_retention_hours")
+        val RETENTION_PERSONAL_HOURS = intPreferencesKey("retention_personal_hours")
+        val RETENTION_GROUP_HOURS = intPreferencesKey("retention_group_hours")
+        val RETENTION_WORKS_HOURS = intPreferencesKey("retention_works_hours")
+        val MAX_RETAINED_MESSAGES = intPreferencesKey("max_retained_messages")
+        val MAX_RETAINED_PERSONAL_MESSAGES = intPreferencesKey("max_retained_personal_messages")
+        val MAX_RETAINED_GROUP_MESSAGES = intPreferencesKey("max_retained_group_messages")
+        val MAX_RETAINED_WORKS_MESSAGES = intPreferencesKey("max_retained_works_messages")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
 
@@ -129,6 +200,45 @@ class PreferencesRepository(private val context: Context) {
             capturedLineSoundUri = prefs[Keys.CAPTURED_LINE_SOUND_URI]?.takeIf { it.isNotBlank() },
             capturedWorksSoundUri = prefs[Keys.CAPTURED_WORKS_SOUND_URI]?.takeIf { it.isNotBlank() },
             historyRetentionHours = (prefs[Keys.HISTORY_RETENTION_HOURS] ?: 0).coerceIn(0, 8760),
+            retentionPersonalHours = (prefs[Keys.RETENTION_PERSONAL_HOURS] ?: UserPreferences.RETENTION_FOLLOW_GLOBAL)
+                .coerceIn(UserPreferences.RETENTION_FOLLOW_GLOBAL, 8760),
+            retentionGroupHours = (prefs[Keys.RETENTION_GROUP_HOURS] ?: UserPreferences.RETENTION_FOLLOW_GLOBAL)
+                .coerceIn(UserPreferences.RETENTION_FOLLOW_GLOBAL, 8760),
+            retentionWorksHours = (prefs[Keys.RETENTION_WORKS_HOURS] ?: UserPreferences.RETENTION_FOLLOW_GLOBAL)
+                .coerceIn(UserPreferences.RETENTION_FOLLOW_GLOBAL, 8760),
+            maxRetainedMessages = (prefs[Keys.MAX_RETAINED_MESSAGES]
+                ?: UserPreferences.DEFAULT_MAX_RETAINED_MESSAGES)
+                .coerceIn(
+                    UserPreferences.MIN_MAX_RETAINED_MESSAGES,
+                    UserPreferences.MAX_MAX_RETAINED_MESSAGES,
+                ),
+            maxRetainedPersonalMessages = (prefs[Keys.MAX_RETAINED_PERSONAL_MESSAGES]
+                ?: UserPreferences.RETENTION_FOLLOW_GLOBAL)
+                .let {
+                    if (it < 0) UserPreferences.RETENTION_FOLLOW_GLOBAL
+                    else it.coerceIn(
+                        UserPreferences.MIN_MAX_RETAINED_MESSAGES,
+                        UserPreferences.MAX_MAX_RETAINED_MESSAGES,
+                    )
+                },
+            maxRetainedGroupMessages = (prefs[Keys.MAX_RETAINED_GROUP_MESSAGES]
+                ?: UserPreferences.RETENTION_FOLLOW_GLOBAL)
+                .let {
+                    if (it < 0) UserPreferences.RETENTION_FOLLOW_GLOBAL
+                    else it.coerceIn(
+                        UserPreferences.MIN_MAX_RETAINED_MESSAGES,
+                        UserPreferences.MAX_MAX_RETAINED_MESSAGES,
+                    )
+                },
+            maxRetainedWorksMessages = (prefs[Keys.MAX_RETAINED_WORKS_MESSAGES]
+                ?: UserPreferences.RETENTION_FOLLOW_GLOBAL)
+                .let {
+                    if (it < 0) UserPreferences.RETENTION_FOLLOW_GLOBAL
+                    else it.coerceIn(
+                        UserPreferences.MIN_MAX_RETAINED_MESSAGES,
+                        UserPreferences.MAX_MAX_RETAINED_MESSAGES,
+                    )
+                },
             themeMode = ThemeMode.fromName(prefs[Keys.THEME_MODE]),
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             bubble = BubblePreferences(
@@ -219,6 +329,57 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setHistoryRetentionHours(hours: Int) {
         context.settingsDataStore.edit { it[Keys.HISTORY_RETENTION_HOURS] = hours.coerceIn(0, 8760) }
+    }
+
+    /**
+     * 設定「全部一起」的保留時長。
+     *
+     * 只更新全域值；個別類別若已自行設定（覆寫），維持原設定不動。
+     */
+    suspend fun setAllRetentionHours(hours: Int) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.HISTORY_RETENTION_HOURS] = hours.coerceIn(0, 8760)
+        }
+    }
+
+    /** 設定最多保留的訊息則數（超過時自動淘汰最舊的訊息）。 */
+    suspend fun setMaxRetainedMessages(count: Int) {
+        val safe = count.coerceIn(
+            UserPreferences.MIN_MAX_RETAINED_MESSAGES,
+            UserPreferences.MAX_MAX_RETAINED_MESSAGES,
+        )
+        context.settingsDataStore.edit { it[Keys.MAX_RETAINED_MESSAGES] = safe }
+    }
+
+    /** 設定個別類別的則數上限；[count] 為 -1 表示跟隨「全部」。 */
+    suspend fun setMaxRetainedMessagesFor(scope: RetentionScope, count: Int) {
+        val safe = if (count < 0) {
+            UserPreferences.RETENTION_FOLLOW_GLOBAL
+        } else {
+            count.coerceIn(
+                UserPreferences.MIN_MAX_RETAINED_MESSAGES,
+                UserPreferences.MAX_MAX_RETAINED_MESSAGES,
+            )
+        }
+        context.settingsDataStore.edit { prefs ->
+            when (scope) {
+                RetentionScope.PERSONAL -> prefs[Keys.MAX_RETAINED_PERSONAL_MESSAGES] = safe
+                RetentionScope.GROUP -> prefs[Keys.MAX_RETAINED_GROUP_MESSAGES] = safe
+                RetentionScope.WORKS -> prefs[Keys.MAX_RETAINED_WORKS_MESSAGES] = safe
+            }
+        }
+    }
+
+    /** 設定個別類別的保留時長；[hours] 為 -1 表示跟隨「全部」。 */
+    suspend fun setRetentionHoursFor(scope: RetentionScope, hours: Int) {
+        val safe = hours.coerceIn(UserPreferences.RETENTION_FOLLOW_GLOBAL, 8760)
+        context.settingsDataStore.edit { prefs ->
+            when (scope) {
+                RetentionScope.PERSONAL -> prefs[Keys.RETENTION_PERSONAL_HOURS] = safe
+                RetentionScope.GROUP -> prefs[Keys.RETENTION_GROUP_HOURS] = safe
+                RetentionScope.WORKS -> prefs[Keys.RETENTION_WORKS_HOURS] = safe
+            }
+        }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

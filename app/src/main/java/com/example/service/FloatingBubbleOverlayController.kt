@@ -82,12 +82,45 @@ class FloatingBubbleOverlayController(
         }
     }
 
+    /**
+     * 目前使用者正在瀏覽的對話（聊天室內頁）。
+     *
+     * 若新訊息屬於這個對話，代表使用者已經即時看到內容，
+     * 不需要再顯示懸浮氣泡，直接略過並清除殘留氣泡。
+     */
+    @Volatile
+    private var activeConversationKey: String? = null
+
+    /**
+     * 由 UI 在進入／離開聊天室時設定。
+     *
+     * 進入某個聊天室時，會立刻移除該對話**已經存在**的懸浮氣泡與通知列預覽，
+     * 因為使用者已經在聊天頁面看到訊息，氣泡就變成多餘的了。
+     */
+    fun setActiveConversation(conversationKey: String?) {
+        activeConversationKey = conversationKey
+        if (conversationKey != null) {
+            dismissBubble(conversationKey)
+            runCatching {
+                previewNotificationManager.cancelConversationPreview(conversationKey)
+            }
+        }
+    }
+
     suspend fun showBubbleForConversationNow(
         conversationKey: String,
         preloadedPrefs: BubblePreferences? = null,
     ) {
         val prefs = preloadedPrefs ?: preferencesRepository.preferencesFlow.first().bubble
         if (!prefs.bubbleEnabled) return
+
+        // 使用者正在這個聊天室內 → 訊息已即時可見，不顯示氣泡並清掉殘留的
+        if (activeConversationKey == conversationKey) {
+            dismissBubble(conversationKey)
+            messageRepository.markConversationRead(conversationKey)
+            previewNotificationManager.cancelConversationPreview(conversationKey)
+            return
+        }
 
         val recent = messageRepository.getRecentMessagesForNotification(conversationKey, limit = 10)
         val latest = recent.lastOrNull() ?: return
@@ -727,12 +760,63 @@ class FloatingBubbleOverlayController(
             screenWidthPx = screenW,
             dockRight = dockRight,
         )
-        managed.layoutParams.y = managed.savedPreDockY.coerceIn(0, (screenH - dockH).coerceAtLeast(0))
+        managed.layoutParams.y = resolveNonOverlappingDockY(
+            managed = managed,
+            desiredY = managed.savedPreDockY,
+            dockRight = dockRight,
+            dockH = dockH,
+            screenH = screenH,
+            gapPx = (6 * density).toInt(),
+        )
         managed.view.alpha = (activePrefs.dockedOpacityPercent / 100f).coerceIn(0.15f, 1f)
         try {
             wm.updateViewLayout(managed.view, managed.layoutParams)
         } catch (_: Exception) {
         }
+    }
+
+    /**
+     * 計算貼邊氣泡的 Y，避免與「同一側」其他已貼邊的氣泡重疊。
+     *
+     * 若與其他氣泡重疊，優先往下錯開；到底部放不下時改為往上錯開。
+     * 都沒辦法時才回到單純夾在畫面內的位置。
+     */
+    private fun resolveNonOverlappingDockY(
+        managed: ManagedOverlayBubble,
+        desiredY: Int,
+        dockRight: Boolean,
+        dockH: Int,
+        screenH: Int,
+        gapPx: Int,
+    ): Int {
+        val maxY = (screenH - dockH).coerceAtLeast(0)
+        val others = activeSystemOverlays.values
+            .filter { it !== managed && it.state.isEdgeDocked && it.state.dockedRightEdge == dockRight }
+            .map { it.layoutParams.y }
+            .sorted()
+
+        if (others.isEmpty()) return desiredY.coerceIn(0, maxY)
+
+        fun overlaps(candidate: Int, other: Int): Boolean =
+            candidate < other + dockH + gapPx && other < candidate + dockH + gapPx
+
+        // 1) 先往下找空位
+        var candidate = desiredY.coerceIn(0, maxY)
+        others.forEach { other ->
+            if (overlaps(candidate, other)) {
+                candidate = other + dockH + gapPx
+            }
+        }
+        if (candidate + dockH <= screenH) return candidate.coerceIn(0, maxY)
+
+        // 2) 下方放不下 → 改往上找空位
+        candidate = desiredY.coerceIn(0, maxY)
+        others.sortedDescending().forEach { other ->
+            if (overlaps(candidate, other)) {
+                candidate = other - dockH - gapPx
+            }
+        }
+        return candidate.coerceIn(0, maxY)
     }
 
     private fun undockSystemBubble(managed: ManagedOverlayBubble) {

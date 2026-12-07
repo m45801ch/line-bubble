@@ -164,13 +164,10 @@ object MessageLinkDetector {
 /**
  * 渲染聊天訊息文字，其中的 http／https 連結會加上底線並可點擊開啟瀏覽器。
  *
- * 點擊行為分工（避免與氣泡外層的複製手勢互相搶奪）：
+ * 點擊行為分工：
  * - 點擊連結 → 開啟瀏覽器。
- * - 點擊非連結文字 → 呼叫 [onCopyText] 複製整則訊息。
- * - 長按文字 → 複製整則訊息。
- *
- * 註：連結開啟由本元件自行處理（而非依賴 Compose 的 LinkAnnotation 自動點擊），
- *     因為同一個氣泡外層還帶有長按複製的點擊處理，兩者同時存在時會互相搶奪事件。
+ * - 點擊非連結文字 → 不做任何事（避免誤觸複製）。
+ * - 長按文字 → 呼叫 [onLongPressText] 顯示訊息功能框（複製／截圖／刪除）。
  */
 @Composable
 fun MessageLinkText(
@@ -178,7 +175,7 @@ fun MessageLinkText(
     color: Color,
     style: TextStyle,
     linkColor: Color,
-    onCopyText: () -> Unit,
+    onLongPressText: () -> Unit,
     modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
@@ -201,7 +198,7 @@ fun MessageLinkText(
         onTextLayout = { layoutResult = it },
         modifier = modifier.pointerInput(text) {
             detectTapGestures(
-                onLongPress = { onCopyText() },
+                onLongPress = { onLongPressText() },
                 onTap = { position ->
                     val layout = layoutResult
                     val offset = layout?.getOffsetForPosition(position)
@@ -218,9 +215,8 @@ fun MessageLinkText(
                         } else {
                             MessageLinkDetector.openLink(context.applicationContext, url)
                         }
-                    } else {
-                        onCopyText()
                     }
+                    // 點擊非連結文字：不做事（複製改由長按功能框提供）
                 },
             )
         },

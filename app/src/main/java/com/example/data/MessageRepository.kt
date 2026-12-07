@@ -230,8 +230,9 @@ class MessageRepository(
                         record
                     }
                 }
-                val removedPaths = messageDao.insertAndTrim(records, MessageDao.MAX_RETAINED_MESSAGES)
-                attachmentStore?.deleteAll(removedPaths)
+                // 只寫入，不在這裡做總量淘汰；改由 trimPerConversationLimits()
+                // 依「每個對話各自的則數上限」處理。
+                messageDao.insertAll(records)
                 val latest = records.last()
                 val existingControl = chatControlDao.getControl(conversationKey)
                 chatControlDao.upsert(
@@ -241,6 +242,9 @@ class MessageRepository(
                         source = latest.source,
                         isGroupChat = (existingControl?.isGroupChat == true) || records.any { it.isGroupChat },
                         enhancedNotificationEnabled = existingControl?.enhancedNotificationEnabled ?: true,
+                        // 保留使用者為此對話設定的專屬保留規則，避免每則新訊息都把它重設
+                        retentionHours = existingControl?.retentionHours ?: -1,
+                        maxRetainedMessages = existingControl?.maxRetainedMessages ?: -1,
                         updatedAt = latest.timestamp,
                     ),
                 )
@@ -294,6 +298,19 @@ class MessageRepository(
         attachmentStore?.deleteAll(paths)
     }
 
+    /**
+     * 刪除單一則訊息。
+     *
+     * 若該訊息帶有附件檔案，一併刪除本機檔案，避免留下孤兒檔案。
+     */
+    suspend fun deleteMessage(id: Long) {
+        val attachmentPath = messageDao.getMessageAttachmentPath(id)
+        messageDao.deleteMessageById(id)
+        if (!attachmentPath.isNullOrBlank()) {
+            attachmentStore?.deleteAll(listOf(attachmentPath))
+        }
+    }
+
     suspend fun purgeExpiredMessages(
         retentionHours: Int,
         nowMillis: Long = System.currentTimeMillis(),
@@ -306,8 +323,294 @@ class MessageRepository(
         return deleted
     }
 
-    suspend fun clearAllHistory() {
-        messageDao.deleteAll()
+    /**
+     * 依「個人／群組／LINE WORKS」三種保留時長分別清除過期訊息。
+     *
+     * 每個類別各自以自己的截止時間判斷，互不影響；時長為 0 表示該類別不限時間。
+     *
+     * @return 總共刪除的訊息數
+     */
+    suspend fun purgeExpiredMessagesByCategory(
+        personalHours: Int,
+        groupHours: Int,
+        worksHours: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Int {
+        var total = 0
+
+        if (personalHours > 0) {
+            val cutoff = nowMillis - personalHours * 3_600_000L
+            val paths = messageDao.getAttachmentPathsOlderThanInCategory(
+                cutoff, AppSource.LINE, isGroupChat = false,
+            )
+            total += messageDao.deleteOlderThanInCategory(cutoff, AppSource.LINE, isGroupChat = false)
+            attachmentStore?.deleteAll(paths)
+        }
+
+        if (groupHours > 0) {
+            val cutoff = nowMillis - groupHours * 3_600_000L
+            val paths = messageDao.getAttachmentPathsOlderThanInCategory(
+                cutoff, AppSource.LINE, isGroupChat = true,
+            )
+            total += messageDao.deleteOlderThanInCategory(cutoff, AppSource.LINE, isGroupChat = true)
+            attachmentStore?.deleteAll(paths)
+        }
+
+        if (worksHours > 0) {
+            val cutoff = nowMillis - worksHours * 3_600_000L
+            val paths = messageDao.getAttachmentPathsOlderThanForSource(cutoff, AppSource.LINE_WORKS)
+            total += messageDao.deleteOlderThanForSource(cutoff, AppSource.LINE_WORKS)
+            attachmentStore?.deleteAll(paths)
+        }
+
+        return total
+    }
+
+    /**
+     * 依「每個對話各自的則數上限」淘汰最舊的訊息。
+     *
+     * **時間優先原則**：只要該對話設定了保留時長（> 0），就只套用時間規則，
+     * 則數上限不生效；只有「不限時間」時才使用則數上限。
+     *
+     * 上限的決定順序：對話專屬設定 → 分類設定。
+     *
+     * @return 總共刪除的訊息數
+     */
+    suspend fun trimPerConversationLimits(
+        personalMax: Int,
+        groupMax: Int,
+        worksMax: Int,
+        personalHours: Int = 0,
+        groupHours: Int = 0,
+        worksHours: Int = 0,
+    ): Int {
+        val controls = chatControlDao.getAllControlsOnce().associateBy { it.conversationKey }
+        val metas = messageDao.getConversationMetas()
+        var total = 0
+
+        metas.forEach { meta ->
+            val categoryHours = when {
+                meta.source == AppSource.LINE_WORKS -> worksHours
+                meta.isGroupChat -> groupHours
+                else -> personalHours
+            }
+            // 時間優先：有設定保留時長時，則數上限不生效
+            if (categoryHours > 0) return@forEach
+
+            val categoryMax = when {
+                meta.source == AppSource.LINE_WORKS -> worksMax
+                meta.isGroupChat -> groupMax
+                else -> personalMax
+            }
+            val override = controls[meta.conversationKey]?.maxRetainedMessages ?: -1
+            val cap = override.takeIf { it >= 0 } ?: categoryMax
+            if (cap <= 0) return@forEach
+
+            val paths = messageDao.getAttachmentPathsBeyondConversationLimit(
+                meta.conversationKey,
+                cap,
+            )
+            total += messageDao.trimConversationToMaxCount(meta.conversationKey, cap)
+            attachmentStore?.deleteAll(paths)
+        }
+
+        return total
+    }
+
+    /**
+     * 只針對單一對話套用其上限（收到新訊息後可立即處理該對話）。
+     *
+     * 同樣遵守**時間優先原則**：該對話有設定保留時長時，不套用則數上限。
+     */
+    suspend fun trimConversationToLimit(
+        conversationKey: String,
+        personalMax: Int,
+        groupMax: Int,
+        worksMax: Int,
+        personalHours: Int = 0,
+        groupHours: Int = 0,
+        worksHours: Int = 0,
+    ): Int {
+        val control = chatControlDao.getControl(conversationKey)
+        val meta = messageDao.getConversationMeta(conversationKey) ?: return 0
+        val categoryHours = when {
+            meta.source == AppSource.LINE_WORKS -> worksHours
+            meta.isGroupChat -> groupHours
+            else -> personalHours
+        }
+        // 時間優先：有設定保留時長時，則數上限不生效
+        if (categoryHours > 0) return 0
+
+        val categoryMax = when {
+            meta.source == AppSource.LINE_WORKS -> worksMax
+            meta.isGroupChat -> groupMax
+            else -> personalMax
+        }
+        val override = control?.maxRetainedMessages ?: -1
+        val cap = override.takeIf { it >= 0 } ?: categoryMax
+        if (cap <= 0) return 0
+
+        val paths = messageDao.getAttachmentPathsBeyondConversationLimit(conversationKey, cap)
+        val deleted = messageDao.trimConversationToMaxCount(conversationKey, cap)
+        attachmentStore?.deleteAll(paths)
+        return deleted
+    }
+
+    /**
+     * 對**所有對話**套用保留規則。
+     *
+     * 每個對話各自決定「時間」或「則數」：
+     * 1. 該對話有專屬設定（`retentionHours` / `maxRetainedMessages` ≥ 0）→ 用專屬設定
+     * 2. 否則跟隨分類設定
+     *
+     * 規則本身維持**時間優先**：有設定保留時長就只看時間，否則才看則數上限。
+     *
+     * @return 總共刪除的訊息數
+     */
+    suspend fun applyRetentionRules(
+        personalHours: Int,
+        groupHours: Int,
+        worksHours: Int,
+        personalMax: Int,
+        groupMax: Int,
+        worksMax: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Int {
+        val controls = chatControlDao.getAllControlsOnce().associateBy { it.conversationKey }
+        val metas = messageDao.getConversationMetas()
+        var total = 0
+
+        metas.forEach { meta ->
+            total += applyRulesToConversation(
+                conversationKey = meta.conversationKey,
+                source = meta.source,
+                isGroupChat = meta.isGroupChat,
+                control = controls[meta.conversationKey],
+                personalHours = personalHours,
+                groupHours = groupHours,
+                worksHours = worksHours,
+                personalMax = personalMax,
+                groupMax = groupMax,
+                worksMax = worksMax,
+                nowMillis = nowMillis,
+            )
+        }
+
+        return total
+    }
+
+    /** 只對單一對話套用保留規則（收到新訊息後立即處理該對話）。 */
+    suspend fun applyRetentionRulesToConversation(
+        conversationKey: String,
+        personalHours: Int,
+        groupHours: Int,
+        worksHours: Int,
+        personalMax: Int,
+        groupMax: Int,
+        worksMax: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Int {
+        val meta = messageDao.getConversationMeta(conversationKey) ?: return 0
+        val control = chatControlDao.getControl(conversationKey)
+        return applyRulesToConversation(
+            conversationKey = conversationKey,
+            source = meta.source,
+            isGroupChat = meta.isGroupChat,
+            control = control,
+            personalHours = personalHours,
+            groupHours = groupHours,
+            worksHours = worksHours,
+            personalMax = personalMax,
+            groupMax = groupMax,
+            worksMax = worksMax,
+            nowMillis = nowMillis,
+        )
+    }
+
+    private suspend fun applyRulesToConversation(
+        conversationKey: String,
+        source: AppSource,
+        isGroupChat: Boolean,
+        control: ChatControlEntity?,
+        personalHours: Int,
+        groupHours: Int,
+        worksHours: Int,
+        personalMax: Int,
+        groupMax: Int,
+        worksMax: Int,
+        nowMillis: Long,
+    ): Int {
+        val categoryHours = when {
+            source == AppSource.LINE_WORKS -> worksHours
+            isGroupChat -> groupHours
+            else -> personalHours
+        }
+        val categoryMax = when {
+            source == AppSource.LINE_WORKS -> worksMax
+            isGroupChat -> groupMax
+            else -> personalMax
+        }
+
+        // 對話專屬設定優先，其次才跟隨分類
+        val hours = control?.retentionHours?.takeIf { it >= 0 } ?: categoryHours
+        if (hours > 0) {
+            // 時間優先：有設定時長時只依時間刪除，不看則數
+            val cutoff = nowMillis - hours * 3_600_000L
+            val paths = messageDao.getAttachmentPathsOlderThanInConversation(conversationKey, cutoff)
+            val deleted = messageDao.deleteConversationOlderThan(conversationKey, cutoff)
+            attachmentStore?.deleteAll(paths)
+            return deleted
+        }
+
+        // 不限時間 → 才依則數上限
+        val cap = control?.maxRetainedMessages?.takeIf { it >= 0 } ?: categoryMax
+        if (cap <= 0) return 0
+        val paths = messageDao.getAttachmentPathsBeyondConversationLimit(conversationKey, cap)
+        val deleted = messageDao.trimConversationToMaxCount(conversationKey, cap)
+        attachmentStore?.deleteAll(paths)
+        return deleted
+    }
+
+    /**
+     * 設定單一對話專屬的保留設定。
+     *
+     * @param hours -1 = 跟隨分類／全域；0 = 不限時間；>0 = 指定小時
+     * @param maxMessages -1 = 跟隨分類／全域；≥0 = 指定則數
+     */
+    suspend fun setConversationRetention(
+        conversationKey: String,
+        hours: Int,
+        maxMessages: Int,
+    ) {
+        val safeHours = if (hours < 0) -1 else hours.coerceIn(0, 8760)
+        val safeMax = if (maxMessages < 0) {
+            -1
+        } else {
+            maxMessages.coerceIn(
+                UserPreferences.MIN_MAX_RETAINED_MESSAGES,
+                UserPreferences.MAX_MAX_RETAINED_MESSAGES,
+            )
+        }
+        chatControlDao.updateRetentionHours(conversationKey, safeHours)
+        chatControlDao.updateMaxRetainedMessages(conversationKey, safeMax)
+    }
+
+    /**
+     * 設定單一對話專屬的則數上限；[count] 為 -1 表示跟隨分類／全域設定。
+     */
+    suspend fun setConversationMaxRetainedMessages(conversationKey: String, count: Int) {
+        val safe = if (count < 0) {
+            -1
+        } else {
+            count.coerceIn(
+                UserPreferences.MIN_MAX_RETAINED_MESSAGES,
+                UserPreferences.MAX_MAX_RETAINED_MESSAGES,
+            )
+        }
+        chatControlDao.updateMaxRetainedMessages(conversationKey, safe)
+    }
+
+    suspend fun clearAllHistory() {        messageDao.deleteAll()
         chatControlDao.deleteAll()
         pendingIntentStore.clear()
         attachmentStore?.clear()

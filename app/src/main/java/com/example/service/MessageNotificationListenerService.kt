@@ -38,6 +38,22 @@ class MessageNotificationListenerService : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeNotificationSignatures = ConcurrentHashMap<String, ActiveNotificationSignature>()
     private val groupShortcutBindings = ConcurrentHashMap<String, GroupShortcutBinding>()
+    /**
+     * 由本 App 主動取消的來源通知 key。
+     *
+     * 「替換原始通知」模式會主動取消 LINE 的通知，這同樣會觸發
+     * [onNotificationRemoved]；用這個集合區分「我們自己取消的」與
+     * 「使用者點擊／清除的」，避免誤刪剛建立好的預覽通知。
+     */
+    private val selfCancelledNotificationKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * 取消來源 App 的通知，並記錄為「本 App 主動取消」。
+     */
+    private fun cancelSourceNotification(key: String) {
+        selfCancelledNotificationKeys.add(key)
+        runCatching { cancelNotification(key) }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -84,7 +100,26 @@ class MessageNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        sbn?.key?.let { activeNotificationSignatures.remove(it) }
+        val key = sbn?.key
+        if (key != null) {
+            val signature = activeNotificationSignatures.remove(key)
+            val wasSelfCancelled = selfCancelledNotificationKeys.remove(key)
+
+            // 來源 App 的通知被移除（使用者點擊進入 LINE／LINE WORKS，或手動滑掉）時，
+            // 一併移除本 App 對應對話的預覽通知，避免通知列留下已讀取過的殘影。
+            // 排除「本 App 主動取消」的情況（替換原始通知模式），否則會誤刪剛建立的預覽。
+            if (PreviewNotificationCleanupPolicy.shouldClearPreview(
+                    removedPackageName = sbn.packageName,
+                    signatureConversationKey = signature?.conversationKey,
+                    wasSelfCancelled = wasSelfCancelled,
+                )
+            ) {
+                val app = applicationContext as? LinePreviewApp
+                runCatching {
+                    app?.previewNotificationManager?.cancelConversationPreview(signature!!.conversationKey)
+                }
+            }
+        }
         super.onNotificationRemoved(sbn)
     }
 
@@ -206,19 +241,10 @@ class MessageNotificationListenerService : NotificationListenerService() {
                     )
                 }
 
-                // 清除「沒有個人頭像」的成員舊有的頭像資料。
-                // 舊版本曾把群組圖當成成員頭像儲存，若不清除，
-                // 使用者會看到群內每位成員都顯示同一張群組圖。
-                val membersWithoutPersonalAvatar = extracted.payloads
-                    .mapNotNull { it.subSender?.trim()?.takeIf { s -> s.isNotEmpty() } }
-                    .distinct()
-                    .filterNot { memberAvatars.containsKey(it) }
-                if (membersWithoutPersonalAvatar.isNotEmpty()) {
-                    app.avatarStore.removeMemberAvatars(
-                        conversationKey = conversationKey,
-                        memberNames = membersWithoutPersonalAvatar,
-                    )
-                }
+                // 注意：這裡「不要」因為本次通知沒帶某成員的頭像就刪除既有資料。
+                // LINE 的群組通知並非每次都附帶成員頭像，若逐次清除，
+                // 先前成功抓到的頭像會被下一則通知洗掉，造成「之前抓得到、後來變成首字」。
+                // 舊版本曾把群組圖誤存為成員頭像，該批資料已由先前的清除邏輯處理完畢。
             }
 
             val sigHash = extracted.payloads.joinToString("\u0001") {
@@ -247,11 +273,20 @@ class MessageNotificationListenerService : NotificationListenerService() {
             }.getOrNull()
 
             try {
-                app.messageRepository.purgeExpiredMessages(prefs.historyRetentionHours)
-
                 val inserted = app.messageRepository.recordIncomingBatch(
                     conversationKey = conversationKey,
                     payloads = extracted.payloads,
+                )
+
+                // 套用此對話的保留規則（對話專屬優先；時間優先，不限時間才看則數）
+                app.messageRepository.applyRetentionRulesToConversation(
+                    conversationKey = conversationKey,
+                    personalHours = prefs.effectivePersonalRetentionHours,
+                    groupHours = prefs.effectiveGroupRetentionHours,
+                    worksHours = prefs.effectiveWorksRetentionHours,
+                    personalMax = prefs.effectivePersonalMaxMessages,
+                    groupMax = prefs.effectiveGroupMaxMessages,
+                    worksMax = prefs.effectiveWorksMaxMessages,
                 )
 
                 val chatEnhancedEnabled = app.messageRepository.isEnhancedNotificationEnabled(conversationKey)
@@ -313,7 +348,7 @@ class MessageNotificationListenerService : NotificationListenerService() {
 
     private fun cancelOriginalAndOrphanSummary(sbn: StatusBarNotification) {
         try {
-            cancelNotification(sbn.key)
+            cancelSourceNotification(sbn.key)
             val groupKey = sbn.groupKey
             if (!groupKey.isNullOrBlank()) {
                 val active = activeNotifications ?: return
@@ -328,7 +363,7 @@ class MessageNotificationListenerService : NotificationListenerService() {
                 if (!hasOtherChildren) {
                     sameGroup
                         .filter { (it.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0 }
-                        .forEach { cancelNotification(it.key) }
+                        .forEach { cancelSourceNotification(it.key) }
                 }
             }
         } catch (_: SecurityException) {
@@ -345,7 +380,7 @@ class MessageNotificationListenerService : NotificationListenerService() {
                     (it.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0
             }
             if (!hasChildren) {
-                cancelNotification(summarySbn.key)
+                cancelSourceNotification(summarySbn.key)
             }
         } catch (_: SecurityException) {
         }
@@ -365,7 +400,7 @@ class MessageNotificationListenerService : NotificationListenerService() {
                 sbn.packageName in targetPackages &&
                     (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0
             }.forEach { sbn ->
-                runCatching { cancelNotification(sbn.key) }
+                runCatching { cancelSourceNotification(sbn.key) }
             }
             // 群組摘要通知沒有子項目時也要一併移除，避免通知列留下空的群組卡片。
             active.filter { sbn ->
@@ -379,7 +414,7 @@ class MessageNotificationListenerService : NotificationListenerService() {
                         (child.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0
                 }
                 if (!hasChildren) {
-                    runCatching { cancelNotification(summary.key) }
+                    runCatching { cancelSourceNotification(summary.key) }
                 }
             }
         } catch (_: SecurityException) {

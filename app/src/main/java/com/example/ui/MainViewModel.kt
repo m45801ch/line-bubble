@@ -52,7 +52,7 @@ data class MainUiState(
     val conversations: List<ConversationSummary> = emptyList(),
     val chatControls: List<ChatControlEntity> = emptyList(),
     val totalMessageCount: Int = 0,
-    val maxRetentionCount: Int = MessageRepository.MAX_RETAINED_MESSAGES,
+    val maxRetentionCount: Int = UserPreferences.DEFAULT_MAX_RETAINED_MESSAGES,
     val selectedFilter: SourceFilter = SourceFilter.LINE,
     val searchQuery: String = "",
     val preferences: UserPreferences = UserPreferences(),
@@ -203,7 +203,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             conversations = filteredConversations,
             chatControls = controls,
             totalMessageCount = totalCount,
-            maxRetentionCount = MessageRepository.MAX_RETAINED_MESSAGES,
+            maxRetentionCount = prefs.maxRetainedMessages,
             selectedFilter = effectiveFilter,
             searchQuery = query,
             preferences = prefs,
@@ -234,15 +234,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun purgeExpiredMessagesFromPrefs() {
         viewModelScope.launch {
-            val retentionHours = preferencesRepository.preferencesFlow.first().historyRetentionHours
-            if (retentionHours > 0) {
-                messageRepository.purgeExpiredMessages(retentionHours)
-            }
+            val prefs = preferencesRepository.preferencesFlow.first()
+            // 每個對話各自套用保留規則（對話專屬優先；時間優先，不限時間才看則數）
+            messageRepository.applyRetentionRules(
+                personalHours = prefs.effectivePersonalRetentionHours,
+                groupHours = prefs.effectiveGroupRetentionHours,
+                worksHours = prefs.effectiveWorksRetentionHours,
+                personalMax = prefs.effectivePersonalMaxMessages,
+                groupMax = prefs.effectiveGroupMaxMessages,
+                worksMax = prefs.effectiveWorksMaxMessages,
+            )
         }
     }
 
     fun setFilter(filter: SourceFilter) {
         selectedFilter.value = filter
+    }
+
+    /** 設定目前正在瀏覽的對話；用於避免在該聊天室內重複顯示懸浮氣泡。 */
+    fun setActiveConversation(conversationKey: String?) {
+        bubbleController.setActiveConversation(conversationKey)
     }
 
     fun setSearchQuery(query: String) {
@@ -253,6 +264,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             messageRepository.markConversationRead(conversationKey)
             previewNotificationManager.cancelConversationPreview(conversationKey)
+        }
+    }
+
+    /**
+     * 手動指派群組成員的頭像。     *
+     * LINE 的群組通知不保證附帶成員個人頭像，因此提供手動設定；
+     * 設定後會以「成員頭像」的 key 存入 [avatarStore]，UI 立即更新。
+     */
+    fun setMemberAvatar(conversationKey: String, memberName: String, bitmap: android.graphics.Bitmap) {
+        if (conversationKey.isBlank() || memberName.isBlank()) return
+        avatarStore.put(AvatarStore.buildMemberAvatarKey(conversationKey, memberName.trim()), bitmap)
+    }
+
+    /** 刪除單一則訊息（長按訊息 → 功能框 → 刪除）。 */
+    fun deleteMessage(messageId: Long) {
+        viewModelScope.launch {
+            messageRepository.deleteMessage(messageId)
         }
     }
 
@@ -303,12 +331,95 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 設定「全部一起」的保留時長（同時套用到個人／群組／LINE WORKS）。 */
     fun setHistoryRetentionHours(hours: Int) {
         viewModelScope.launch {
-            preferencesRepository.setHistoryRetentionHours(hours)
-            if (hours > 0) {
-                messageRepository.purgeExpiredMessages(hours)
-            }
+            preferencesRepository.setAllRetentionHours(hours)
+            purgeExpiredMessagesFromPrefs()
+        }
+    }
+
+    /** 設定個別類別的保留時長；[hours] 為 -1 表示跟隨「全部」。 */
+    fun setRetentionHoursFor(scope: com.example.data.RetentionScope, hours: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setRetentionHoursFor(scope, hours)
+            purgeExpiredMessagesFromPrefs()
+        }
+    }
+
+    /** 設定預設的訊息則數上限（每個對話各自套用）；調降時立即淘汰超出上限的最舊訊息。 */
+    fun setMaxRetainedMessages(count: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setMaxRetainedMessages(count)
+            val prefs = preferencesRepository.preferencesFlow.first()
+            messageRepository.applyRetentionRules(
+                personalHours = prefs.effectivePersonalRetentionHours,
+                groupHours = prefs.effectiveGroupRetentionHours,
+                worksHours = prefs.effectiveWorksRetentionHours,
+                personalMax = prefs.effectivePersonalMaxMessages,
+                groupMax = prefs.effectiveGroupMaxMessages,
+                worksMax = prefs.effectiveWorksMaxMessages,
+            )
+        }
+    }
+
+    /**
+     * 設定單一對話專屬的保留設定（時長 + 則數）。
+     *
+     * @param hours -1 = 跟隨分類／全域；0 = 不限時間；>0 = 指定小時
+     * @param maxMessages -1 = 跟隨分類／全域；≥0 = 指定則數
+     */
+    fun setConversationRetention(conversationKey: String, hours: Int, maxMessages: Int) {
+        viewModelScope.launch {
+            messageRepository.setConversationRetention(conversationKey, hours, maxMessages)
+            val prefs = preferencesRepository.preferencesFlow.first()
+            messageRepository.applyRetentionRulesToConversation(
+                conversationKey = conversationKey,
+                personalHours = prefs.effectivePersonalRetentionHours,
+                groupHours = prefs.effectiveGroupRetentionHours,
+                worksHours = prefs.effectiveWorksRetentionHours,
+                personalMax = prefs.effectivePersonalMaxMessages,
+                groupMax = prefs.effectiveGroupMaxMessages,
+                worksMax = prefs.effectiveWorksMaxMessages,
+            )
+        }
+    }
+
+    /**
+     * 設定單一對話專屬的則數上限；[count] 為 -1 表示跟隨分類／全域設定。
+     */
+    fun setConversationMaxRetainedMessages(conversationKey: String, count: Int) {
+        viewModelScope.launch {
+            messageRepository.setConversationMaxRetainedMessages(conversationKey, count)
+            val prefs = preferencesRepository.preferencesFlow.first()
+            messageRepository.applyRetentionRulesToConversation(
+                conversationKey = conversationKey,
+                personalHours = prefs.effectivePersonalRetentionHours,
+                groupHours = prefs.effectiveGroupRetentionHours,
+                worksHours = prefs.effectiveWorksRetentionHours,
+                personalMax = prefs.effectivePersonalMaxMessages,
+                groupMax = prefs.effectiveGroupMaxMessages,
+                worksMax = prefs.effectiveWorksMaxMessages,
+            )
+        }
+    }
+
+    /**
+     * 設定個別類別的則數上限；[count] 為 -1 表示跟隨「全部」。
+     * 調降時立即淘汰該類別超出上限的最舊訊息。
+     */
+    fun setMaxRetainedMessagesFor(scope: com.example.data.RetentionScope, count: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setMaxRetainedMessagesFor(scope, count)
+            val prefs = preferencesRepository.preferencesFlow.first()
+            messageRepository.applyRetentionRules(
+                personalHours = prefs.effectivePersonalRetentionHours,
+                groupHours = prefs.effectiveGroupRetentionHours,
+                worksHours = prefs.effectiveWorksRetentionHours,
+                personalMax = prefs.effectivePersonalMaxMessages,
+                groupMax = prefs.effectiveGroupMaxMessages,
+                worksMax = prefs.effectiveWorksMaxMessages,
+            )
         }
     }
 

@@ -2,24 +2,34 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Surface
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -29,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -37,12 +48,14 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AvatarStore
 import com.example.data.ChatControlEntity
+import com.example.data.AppSource
 import com.example.data.MessageRepository
+import com.example.data.UserPreferences
 import com.example.ui.MainUiState
 import com.example.ui.components.CompactSwitch
 import com.example.ui.components.HelpIconButton
 import com.example.ui.components.SenderAvatar
-import com.example.ui.components.SettingsCard
+import com.example.ui.components.SettingsDropdown
 import com.example.ui.components.ThreeDotsMenuButton
 
 /**
@@ -55,12 +68,27 @@ fun ChatControlsScreen(
     onOpenLeftMenu: () -> Unit = {},
     onToggleChatEnhanced: (ChatControlEntity, Boolean) -> Unit,
     onDeleteConversation: (String) -> Unit,
+    /** 設定此對話專屬的則數上限；-1 表示跟隨分類／全域設定。 */
+    onChatRetentionChange: (ChatControlEntity, Int, Int) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var pendingDeleteControl by remember { mutableStateOf<ChatControlEntity?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var personalExpanded by remember { mutableStateOf(true) }
+    var groupExpanded by remember { mutableStateOf(true) }
 
-    val personalControls = remember(uiState.chatControls) {
+    val allPersonal = remember(uiState.chatControls) {
         uiState.chatControls.filter { !it.isGroupChat }
+    }
+    val allGroups = remember(uiState.chatControls) {
+        uiState.chatControls.filter { it.isGroupChat }
+    }
+    val query = searchQuery.trim()
+    val personalControls = remember(allPersonal, query) {
+        if (query.isEmpty()) allPersonal else allPersonal.filter { it.senderName.contains(query, true) }
+    }
+    val groupControls = remember(allGroups, query) {
+        if (query.isEmpty()) allGroups else allGroups.filter { it.senderName.contains(query, true) }
     }
 
     pendingDeleteControl?.let { control ->
@@ -115,6 +143,82 @@ fun ChatControlsScreen(
             )
         }
 
+        // 小巧搜尋欄：與首頁（LINE 風格）一致的圓角膠囊樣式，高 38dp
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .height(38.dp)
+                .border(
+                    width = 1.dp,
+                    color = if (searchQuery.isNotEmpty()) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                ),
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(999.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 12.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = "搜尋聯絡人或群組…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(
+                            MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("chat_controls_search"),
+                    )
+                }
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(
+                        onClick = { searchQuery = "" },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "清除搜尋",
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -122,21 +226,55 @@ fun ChatControlsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // 個人聯絡人：緊湊標題列（標題＋數量＋收合箭頭同一行）
             item {
-                SettingsCard(
-                    title = "個人聯絡人",
-                    helpDescription = "這裡只列出個人聯絡人的增強通知開關。關閉後，該聯絡人的訊息仍會保留在本機歷史紀錄中，但不會跳出通知列預覽與懸浮氣泡。",
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            shape = RoundedCornerShape(14.dp),
+                        )
+                        .clickable { personalExpanded = !personalExpanded },
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(14.dp),
                 ) {
-                    Text(
-                        text = "個人聯絡人 ${personalControls.size} 位",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "個人聯絡人",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "${personalControls.size} 位",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = if (personalExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (personalExpanded) "收起個人聯絡人" else "展開個人聯絡人",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .testTag("chat_controls_personal_toggle"),
+                        )
+                    }
                 }
             }
 
             item {
-                if (personalControls.isEmpty()) {
+                if (!personalExpanded) {
+                    Spacer(modifier = Modifier.height(1.dp))
+                } else if (personalControls.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -153,15 +291,98 @@ fun ChatControlsScreen(
                         personalControls.forEachIndexed { index, control ->
                             ChatControlRow(
                                 control = control,
+                                preferences = uiState.preferences,
                                 avatarBitmap = resolvePersonalAvatarBitmap(
                                     control = control,
                                     avatarBitmaps = uiState.avatarBitmaps,
                                 ),
                                 onToggle = { enabled -> onToggleChatEnhanced(control, enabled) },
                                 onDelete = { pendingDeleteControl = control },
+                                onChatRetentionChange = onChatRetentionChange,
                                 index = index,
                             )
                             if (index < personalControls.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- 群組 ----
+            // 群組：緊湊標題列
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            shape = RoundedCornerShape(14.dp),
+                        )
+                        .clickable { groupExpanded = !groupExpanded },
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "群組",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "${groupControls.size} 個",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = if (groupExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (groupExpanded) "收起群組" else "展開群組",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .testTag("chat_controls_group_toggle"),
+                        )
+                    }
+                }
+            }
+
+            item {
+                if (!groupExpanded) {
+                    Spacer(modifier = Modifier.height(1.dp))
+                } else if (groupControls.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = "目前沒有群組訊息紀錄，收到或測試群組訊息後即可在此個別控制。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    Column {
+                        groupControls.forEachIndexed { index, control ->
+                            ChatControlRow(
+                                control = control,
+                                preferences = uiState.preferences,
+                                avatarBitmap = uiState.avatarBitmaps[control.conversationKey],
+                                onToggle = { enabled -> onToggleChatEnhanced(control, enabled) },
+                                onDelete = { pendingDeleteControl = control },
+                                onChatRetentionChange = onChatRetentionChange,
+                                index = index + personalControls.size,
+                            )
+                            if (index < groupControls.lastIndex) {
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
                         }
@@ -176,10 +397,26 @@ fun ChatControlsScreen(
 private fun ChatControlRow(
     control: ChatControlEntity,
     avatarBitmap: Bitmap?,
+    preferences: UserPreferences,
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
+    onChatRetentionChange: (ChatControlEntity, Int, Int) -> Unit,
     index: Int,
 ) {
+    // 依「對話專屬 → 分類 → 全域」計算實際生效的時長與則數
+    val categoryHours = when {
+        control.source == AppSource.LINE_WORKS -> preferences.effectiveWorksRetentionHours
+        control.isGroupChat -> preferences.effectiveGroupRetentionHours
+        else -> preferences.effectivePersonalRetentionHours
+    }
+    val categoryMax = when {
+        control.source == AppSource.LINE_WORKS -> preferences.effectiveWorksMaxMessages
+        control.isGroupChat -> preferences.effectiveGroupMaxMessages
+        else -> preferences.effectivePersonalMaxMessages
+    }
+    val effectiveHours = control.retentionHours.takeIf { it >= 0 } ?: categoryHours
+    val effectiveMax = control.maxRetainedMessages.takeIf { it >= 0 } ?: categoryMax
+    Column(modifier = Modifier.fillMaxWidth()) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -206,9 +443,15 @@ private fun ChatControlRow(
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
-                    text = "${control.source.displayName} · 個人",
+                    text = "${control.source.displayName} · ${if (control.isGroupChat) "群組" else "個人"}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "生效：${formatRetentionRule(effectiveHours, effectiveMax)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("chat_control_rule_$index"),
                 )
             }
         }
@@ -236,6 +479,45 @@ private fun ChatControlRow(
                 testTag = "chat_control_switch_$index",
             )
         }
+    }
+
+    // 此對話的保留設定：跟隨系統 or 自訂（時長 + 則數）
+    var customDialogControl by remember { mutableStateOf<ChatControlEntity?>(null) }
+    val customDialogTarget = customDialogControl
+    if (customDialogTarget != null) {
+        val effectiveHours = customDialogTarget.retentionHours.takeIf { it >= 0 } ?: categoryHours
+        val effectiveMax = customDialogTarget.maxRetainedMessages.takeIf { it >= 0 } ?: categoryMax
+        CustomRetentionDialog(
+            initialHours = effectiveHours.coerceAtLeast(0),
+            initialMaxMessages = effectiveMax,
+            onConfirm = { newHours, newMax ->
+                customDialogControl = null
+                onChatRetentionChange(customDialogTarget, newHours, newMax)
+            },
+            onDismiss = { customDialogControl = null },
+        )
+    }
+
+    val isFollowing = control.retentionHours < 0 && control.maxRetainedMessages < 0
+    val retentionOptions = listOf(0, 1)
+    val selectedIndex = if (isFollowing) 0 else 1
+    SettingsDropdown(
+        options = retentionOptions,
+        selectedIndex = selectedIndex,
+        onSelect = { index ->
+            when (index) {
+                // 跟隨系統：清除專屬設定
+                0 -> onChatRetentionChange(control, -1, -1)
+                // 自訂：開啟對話框
+                else -> customDialogControl = control
+            }
+        },
+        label = { value ->
+            if (value == 0) "保留設定：跟隨系統" else "保留設定：自訂"
+        },
+        modifier = Modifier.padding(bottom = 4.dp),
+        testTag = "chat_control_retention_dropdown_$index",
+    )
     }
 }
 

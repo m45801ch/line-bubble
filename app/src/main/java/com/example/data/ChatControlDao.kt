@@ -20,6 +20,17 @@ interface ChatControlDao {
     @Query("SELECT * FROM chat_controls WHERE source = :source AND isGroupChat = 1 ORDER BY updatedAt DESC")
     suspend fun getGroupControlsBySource(source: AppSource): List<ChatControlEntity>
 
+    @Query("SELECT * FROM chat_controls")
+    suspend fun getAllControlsOnce(): List<ChatControlEntity>
+
+    /** 設定此對話專屬的則數上限；-1 表示跟隨分類／全域設定。 */
+    @Query("UPDATE chat_controls SET maxRetainedMessages = :maxRetainedMessages WHERE conversationKey = :conversationKey")
+    suspend fun updateMaxRetainedMessages(conversationKey: String, maxRetainedMessages: Int)
+
+    /** 設定此對話專屬的保留時長；-1 表示跟隨分類／全域設定，0 表示不限時間。 */
+    @Query("UPDATE chat_controls SET retentionHours = :retentionHours WHERE conversationKey = :conversationKey")
+    suspend fun updateRetentionHours(conversationKey: String, retentionHours: Int)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(control: ChatControlEntity)
 

@@ -592,6 +592,13 @@ fun LinePreviewRoot(
                                                 viewModel.deleteConversation(key)
                                                 scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
                                             },
+                                            onChatRetentionChange = { control, hours, maxMessages ->
+                                                viewModel.setConversationRetention(
+                                                    conversationKey = control.conversationKey,
+                                                    hours = hours,
+                                                    maxMessages = maxMessages,
+                                                )
+                                            },
                                         )
                                     }
                                 }
@@ -626,6 +633,9 @@ fun LinePreviewRoot(
                                             },
                                             onPreviewCurrentSound = previewReplaceSound,
                                             onHistoryRetentionChange = viewModel::setHistoryRetentionHours,
+                                            onRetentionScopeChange = viewModel::setRetentionHoursFor,
+                                            onMaxRetainedMessagesChange = viewModel::setMaxRetainedMessages,
+                                            onMaxRetainedMessagesScopeChange = viewModel::setMaxRetainedMessagesFor,
                                             onPurgeExpiredNow = {
                                                 viewModel.purgeExpiredNow()
                                                 scope.launch { snackbarHostState.showSnackbar("已清理過期歷史訊息") }
@@ -805,6 +815,9 @@ fun LinePreviewRoot(
                                     },
                                     onPreviewCurrentSound = previewReplaceSound,
                                     onHistoryRetentionChange = viewModel::setHistoryRetentionHours,
+                                            onRetentionScopeChange = viewModel::setRetentionHoursFor,
+                                            onMaxRetainedMessagesChange = viewModel::setMaxRetainedMessages,
+                                            onMaxRetainedMessagesScopeChange = viewModel::setMaxRetainedMessagesFor,
                                     onPurgeExpiredNow = {
                                         viewModel.purgeExpiredNow()
                                         scope.launch { snackbarHostState.showSnackbar("已清理過期歷史訊息") }
@@ -844,6 +857,13 @@ fun LinePreviewRoot(
                                         viewModel.deleteConversation(key)
                                         scope.launch { snackbarHostState.showSnackbar("已刪除與該聯絡人的歷史訊息") }
                                     },
+                                    onChatRetentionChange = { control, hours, maxMessages ->
+                                        viewModel.setConversationRetention(
+                                            conversationKey = control.conversationKey,
+                                            hours = hours,
+                                            maxMessages = maxMessages,
+                                        )
+                                    },
                                 )
                             }
 
@@ -865,6 +885,13 @@ fun LinePreviewRoot(
                                     navController.popBackStack()
                                 }
 
+                                // 進入聊天室時標記為「正在瀏覽」，離開時清除。
+                                // 這樣同一個對話的新訊息就不會再彈出多餘的懸浮氣泡。
+                                androidx.compose.runtime.DisposableEffect(conversationKey) {
+                                    viewModel.setActiveConversation(conversationKey)
+                                    onDispose { viewModel.setActiveConversation(null) }
+                                }
+
                                 ConversationDetailScreen(
                                     messages = detailMessages,
                                     avatarBitmap = uiState.avatarBitmaps[conversationKey],
@@ -876,6 +903,30 @@ fun LinePreviewRoot(
                                     replyActionLabel = viewModel.replyActionFor(conversationKey)?.label,
                                     onSendDirectReply = { text ->
                                         viewModel.sendDirectReply(conversationKey, text)
+                                    },
+                                    // 長按成員頭像 → 從相簿指派該成員的頭像
+                                    onSetMemberAvatar = { memberName, bitmap ->
+                                        viewModel.setMemberAvatar(
+                                            conversationKey = conversationKey,
+                                            memberName = memberName,
+                                            bitmap = bitmap,
+                                        )
+                                    },
+                                    // 長按訊息 → 功能框 → 刪除
+                                    onDeleteMessage = { message ->
+                                        viewModel.deleteMessage(message.id)
+                                    },
+                                    // 長按訊息 → 功能框 → 分享到其他 App
+                                    onShareMessage = { text ->
+                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, text)
+                                        }
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent.createChooser(sendIntent, "分享訊息"),
+                                            )
+                                        }
                                     },
                                     onBack = {
                                         viewModel.clearConversationUnreadHighlight(conversationKey)
@@ -1050,9 +1101,10 @@ private fun LeftAppDrawerContent(
                         modifier = Modifier.size(22.dp),
                     )
                     Text(
-                        text = if (masterEnabled) "App 總開關：運作中" else "App 總開關：已停用",
+                        text = "App 總開關",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
                     HelpIconButton(
@@ -1069,10 +1121,10 @@ private fun LeftAppDrawerContent(
                         },
                         testTag = "help_master_switch",
                     )
-                    Switch(
+                    com.example.ui.components.CompactSwitch(
                         checked = masterEnabled,
                         onCheckedChange = onToggleMasterEnabled,
-                        modifier = Modifier.testTag("master_switch"),
+                        testTag = "master_switch",
                     )
                 }
             }

@@ -59,4 +59,67 @@ object EdgeDockGeometry {
             circleCenter
         }
     }
+
+    /**
+     * 計算多個貼邊氣泡的 Y 位置，確保彼此**不重疊**。
+     *
+     * 當多個氣泡的目標 Y 相同（或太接近）時，以中線為基準把它們往上／往下錯開，
+     * 避免互相覆蓋。做法是標準的「前向推開 + 後向推回」：
+     * 1. 依目標 Y 由小到大排序，逐一往下推到不與前一個重疊。
+     * 2. 若推到超出底部，再反向由下往上推回，確保都在可用範圍內。
+     *
+     * @param desiredYsPx 各氣泡期望的 Y（px，順序與回傳值一致）
+     * @param sizePx 每個氣泡的直徑（px）
+     * @param minY 允許的最小 Y（通常 0）
+     * @param maxY 允許的最大 Y（通常是容器高度 - sizePx）
+     * @param gapPx 氣泡之間的最小間距（px）
+     * @return 調整後不重疊的 Y 清單（順序與輸入相同）
+     */
+    fun resolveNonOverlappingDockYs(
+        desiredYsPx: List<Int>,
+        sizePx: Int,
+        minY: Int,
+        maxY: Int,
+        gapPx: Int = 0,
+    ): List<Int> {
+        if (desiredYsPx.isEmpty()) return emptyList()
+        if (desiredYsPx.size == 1) {
+            return listOf(desiredYsPx[0].coerceIn(minY, maxY.coerceAtLeast(minY)))
+        }
+
+        val safeSize = sizePx.coerceAtLeast(1)
+        val step = safeSize + gapPx.coerceAtLeast(0)
+        val top = minY
+        val bottom = maxY.coerceAtLeast(minY)
+
+        // 依期望 Y 排序處理，記住原始索引以便還原順序
+        val order = desiredYsPx.indices.sortedBy { desiredYsPx[it] }
+        val result = IntArray(desiredYsPx.size)
+
+        // 1) 由小到大：往下推開
+        var cursor = top
+        order.forEachIndexed { position, index ->
+            val desired = desiredYsPx[index]
+            val y = if (position == 0) {
+                desired.coerceIn(top, bottom)
+            } else {
+                maxOf(desired, cursor).coerceIn(top, bottom)
+            }
+            result[index] = y
+            cursor = y + step
+        }
+
+        // 2) 由大到小：若超出底部，往上推回
+        var limit = bottom
+        for (position in order.indices.reversed()) {
+            val index = order[position]
+            if (result[index] > limit) {
+                result[index] = limit
+            }
+            limit = result[index] - step
+        }
+
+        // 3) 最後再夾一次，避免極端情況下（氣泡總高度超過可用空間）跑出邊界
+        return result.map { it.coerceIn(top, bottom) }
+    }
 }

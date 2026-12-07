@@ -73,6 +73,7 @@ import com.example.ui.screens.ConversationDetailScreen
 import com.example.ui.screens.InboxScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.formatRetentionLabel
+import com.example.ui.screens.formatRetentionRule
 import com.example.ui.screens.themeModeDescription
 import com.example.ui.screens.themeModeLabel
 import com.example.ui.theme.ChatBubbleIncomingDark
@@ -132,6 +133,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -208,7 +210,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun repositoryEnforcesMax300MessagesAndDeduplicates() = runTest {
+    fun repositoryEnforcesMaxMessagesPerConversationAndDeduplicates() = runTest {
         val key = MessageRepository.buildConversationKey(AppSource.LINE_WORKS, "產品群組")
         val payloads = (1..325).map { idx ->
             IncomingMessagePayload(
@@ -222,6 +224,8 @@ class ExampleRobolectricTest {
         }
 
         repository.recordIncomingBatch(key, payloads)
+        // 則數上限改為「每個對話各自計算」，由 trimPerConversationLimits 套用
+        repository.trimPerConversationLimits(personalMax = 300, groupMax = 300, worksMax = 300)
 
         val count = repository.totalMessageCount.first()
         assertEquals(300, count)
@@ -1754,11 +1758,12 @@ class ExampleRobolectricTest {
     }
 
     /**
-     * 不含連結的訊息，點擊文字區域時仍應複製整則訊息，
-     * 且不應開啟任何瀏覽器 Intent。
+     * 不含連結的訊息：
+     * - 點擊文字「不」應複製（避免誤觸）。
+     * - 長按文字應叫出訊息功能框（複製文字／截圖／刪除）。
      */
     @Test
-    fun conversationDetailCopiesMessageWhenTappingNonLinkText() {
+    fun conversationDetailShowsActionSheetOnLongPressInsteadOfTapCopy() {
         val convKey = "LINE:王小明"
         val messages = listOf(
             MessageRecord(
@@ -1795,17 +1800,101 @@ class ExampleRobolectricTest {
 
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()
 
-        // 點擊文字區域
+        // 點擊文字區域：不應複製
         composeRule.onNodeWithTag("chat_bubble_text_1", useUnmergedTree = true)
             .performTouchInput {
                 click(Offset(width / 2f, height / 2f))
             }
         composeRule.waitForIdle()
-
-        assertTrue("點擊非連結文字應複製訊息", copied)
+        assertFalse("點擊文字不應再直接複製訊息", copied)
         assertNull(
             "點擊非連結文字不應開啟瀏覽器",
             shadowOf(app).getNextStartedActivity(),
+        )
+
+        // 長按文字區域：應出現功能框
+        composeRule.onNodeWithTag("chat_bubble_text_1", useUnmergedTree = true)
+            .performTouchInput {
+                down(Offset(width / 2f, height / 2f))
+            }
+        composeRule.mainClock.advanceTimeBy(800)
+        composeRule.onNodeWithTag("chat_bubble_text_1", useUnmergedTree = true)
+            .performTouchInput { up() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("message_action_copy").assertExists()
+        composeRule.onNodeWithTag("message_action_screenshot").assertExists()
+        composeRule.onNodeWithTag("message_action_share").assertExists()
+        composeRule.onNodeWithTag("message_action_delete").assertExists()
+
+        // 標籤只顯示「截圖」，不可再帶「（可框選多則訊息）」的說明
+        composeRule.onNodeWithText("截圖").assertExists()
+        composeRule.onNodeWithText("分享").assertExists()
+        composeRule.onNodeWithText("複製").assertExists()
+        composeRule.onNodeWithText("刪除").assertExists()
+        composeRule.onNodeWithText("截圖（可框選多則訊息）").assertDoesNotExist()
+
+        // 功能框中的「複製文字」才會真的複製
+        composeRule.onNodeWithTag("message_action_copy").performClick()
+        composeRule.waitForIdle()
+        assertTrue("點擊功能框的「複製文字」應複製訊息", copied)
+    }
+
+    /**
+     * 長按訊息 → 功能框 → 「分享」應把訊息文字交給分享處理（由外層開啟系統分享面板）。
+     */
+    @Test
+    fun conversationDetailSharesMessageTextFromActionSheet() {
+        val convKey = "LINE:王小明"
+        val messages = listOf(
+            MessageRecord(
+                id = 1L,
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                senderName = "王小明",
+                subSender = null,
+                messageText = "要分享出去的訊息內容",
+                packageName = AppSource.LINE.primaryPackageName,
+                timestamp = 10_000L,
+                isRead = true,
+                isGroupChat = false,
+            ),
+        )
+
+        var sharedText: String? = null
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                ConversationDetailScreen(
+                    messages = messages,
+                    enhancedNotificationEnabled = true,
+                    showBackButton = true,
+                    applyBottomNavInsets = false,
+                    onBack = {},
+                    onToggleEnhancedNotification = {},
+                    onDeleteConversation = {},
+                    onOpenExternalChat = { _, _ -> },
+                    onMessageCopied = {},
+                    onShareMessage = { sharedText = it },
+                )
+            }
+        }
+
+        // 長按訊息文字叫出功能框
+        composeRule.onNodeWithTag("chat_bubble_text_1", useUnmergedTree = true)
+            .performTouchInput { down(Offset(width / 2f, height / 2f)) }
+        composeRule.mainClock.advanceTimeBy(800)
+        composeRule.onNodeWithTag("chat_bubble_text_1", useUnmergedTree = true)
+            .performTouchInput { up() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("message_action_share").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            "「分享」應把訊息文字交給分享處理",
+            "要分享出去的訊息內容",
+            sharedText,
         )
     }
 
@@ -3685,6 +3774,1077 @@ class ExampleRobolectricTest {
     }
 
     /**
+     * 群組成員頭像解析順序：
+     * 1. 群組專屬成員頭像（通知 Person icon 或使用者手動指派）
+     * 2. 該成員 1:1 對話的頭像
+     * 3. 都沒有 → null（UI 顯示姓名首字母），絕不退回群組圖示
+     */
+    @Test
+    fun groupMemberAvatarResolvesMemberThenOneToOneThenNull() {
+        val convKey = "LINE:歡樂家庭"
+        val memberBmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val oneToOneBmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val groupBmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+
+        val memberKey = AvatarStore.buildMemberAvatarKey(convKey, "小明")
+        val oneToOneKey = MessageRepository.buildConversationKey(AppSource.LINE, "小華")
+
+        val bitmaps = mapOf(
+            convKey to groupBmp,
+            memberKey to memberBmp,
+            oneToOneKey to oneToOneBmp,
+        )
+
+        // 1) 有群組專屬成員頭像 → 優先使用
+        assertSame(
+            memberBmp,
+            com.example.ui.components.resolveGroupMemberAvatar(
+                avatarBitmaps = bitmaps,
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                memberName = "小明",
+            ),
+        )
+
+        // 2) 只有 1:1 頭像 → 使用 1:1
+        assertSame(
+            oneToOneBmp,
+            com.example.ui.components.resolveGroupMemberAvatar(
+                avatarBitmaps = bitmaps,
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                memberName = "小華",
+            ),
+        )
+
+        // 3) 都沒有 → null（顯示首字），不可退回群組圖示
+        assertNull(
+            "抓不到個人頭像時不可退回群組圖示，否則所有成員都會長得一樣",
+            com.example.ui.components.resolveGroupMemberAvatar(
+                avatarBitmaps = bitmaps,
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                memberName = "小美",
+            ),
+        )
+    }
+
+    /**
+     * 手動指派成員頭像後，該成員應立即解析到新頭像；
+     * 且後續「沒有附帶成員頭像的通知」不可把已指派的頭像清掉。
+     */
+    @Test
+    fun manualMemberAvatarPersistsAndIsResolved() {
+        val convKey = "LINE:歡樂家庭"
+        val store = AvatarStore()
+        val manualBmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        manualBmp.eraseColor(android.graphics.Color.BLUE)
+
+        // 模擬使用者手動指派
+        store.put(AvatarStore.buildMemberAvatarKey(convKey, "Wendy22"), manualBmp)
+
+        val resolved = com.example.ui.components.resolveGroupMemberAvatar(
+            avatarBitmaps = store.snapshotForKeys(
+                listOf(AvatarStore.buildMemberAvatarKey(convKey, "Wendy22")),
+            ),
+            conversationKey = convKey,
+            source = AppSource.LINE,
+            memberName = "Wendy22",
+        )
+        assertNotNull("手動指派的頭像應可被解析", resolved)
+        assertEquals(android.graphics.Color.BLUE, resolved!!.getPixel(0, 0))
+
+        // 模擬「後續通知沒有附帶成員頭像」：不應清除已指派資料
+        // （清除邏輯已移除，這裡驗證資料仍在）
+        assertNotNull(
+            "沒有附帶頭像的通知不應清掉使用者手動指派的頭像",
+            store.get(AvatarStore.buildMemberAvatarKey(convKey, "Wendy22")),
+        )
+    }
+
+    /**
+     * 刪除單一則訊息時，只移除該則，其他訊息保留。
+     */
+    @Test
+    fun deleteMessageRemovesOnlyThatMessage() = kotlinx.coroutines.test.runTest {
+        val convKey = MessageRepository.buildConversationKey(AppSource.LINE, "王小明")
+        repository.recordIncomingBatch(
+            convKey,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "王小明",
+                    messageText = "第一則",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = 1_000L,
+                ),
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "王小明",
+                    messageText = "第二則",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = 2_000L,
+                ),
+            ),
+        )
+
+        val before = repository.getRecentMessagesForNotification(convKey, limit = 10)
+        assertEquals(2, before.size)
+
+        repository.deleteMessage(before.first { it.messageText == "第一則" }.id)
+
+        val after = repository.getRecentMessagesForNotification(convKey, limit = 10)
+        assertEquals("應只剩一則訊息", 1, after.size)
+        assertEquals("第二則", after.first().messageText)
+    }
+
+    /**
+     * 截圖選取框應顯示「取消／儲存」，按下儲存會回傳目前的選取範圍。
+     */
+    @Test
+    fun screenshotSelectionOverlayConfirmsSelectionRect() {
+        val initial = androidx.compose.ui.geometry.Rect(10f, 20f, 300f, 400f)
+        var confirmed: androidx.compose.ui.geometry.Rect? = null
+        var cancelled = false
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                Box(modifier = Modifier.width(360.dp).height(600.dp)) {
+                    com.example.ui.components.ScreenshotSelectionOverlay(
+                        initialRect = initial,
+                        onCancel = { cancelled = true },
+                        onConfirm = { confirmed = it },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("screenshot_cancel").assertExists()
+        composeRule.onNodeWithTag("screenshot_confirm").assertExists()
+        composeRule.onNodeWithTag("screenshot_selection_canvas").assertExists()
+
+        composeRule.onNodeWithTag("screenshot_confirm").performClick()
+        composeRule.waitForIdle()
+
+        assertNotNull("按下儲存應回傳選取範圍", confirmed)
+        assertEquals("未拖曳時應維持預設範圍", initial, confirmed)
+        assertFalse("按下儲存不應觸發取消", cancelled)
+    }
+
+    /**
+     * 截圖擷取：應依指定區域裁切出正確尺寸的 Bitmap。
+     */
+    @Test
+    fun captureRegionCropsViewToGivenRect() {
+        val view = android.view.View(context)
+        view.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(200, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(200, android.view.View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, 200, 200)
+
+        val cropped = com.example.ui.components.MessageScreenshot.captureRegion(
+            view = view,
+            region = android.graphics.Rect(20, 30, 120, 130),
+        )
+
+        assertNotNull("應成功擷取指定區域", cropped)
+        assertEquals("裁切寬度應為 100", 100, cropped!!.width)
+        assertEquals("裁切高度應為 100", 100, cropped.height)
+
+        // 超出範圍的區域應被夾在 View 邊界內
+        val clamped = com.example.ui.components.MessageScreenshot.captureRegion(
+            view = view,
+            region = android.graphics.Rect(150, 150, 999, 999),
+        )
+        assertNotNull(clamped)
+        assertEquals("超出邊界時應夾在 View 內", 50, clamped!!.width)
+    }
+
+    /**
+     * 分類保留時長：個人／群組／LINE WORKS 各自以自己的截止時間判斷，
+     * 互不影響。這是「個別設定保留時長」的核心行為。
+     */
+    @Test
+    fun purgeByCategoryRespectsIndependentRetentionHours() = kotlinx.coroutines.test.runTest {
+        val now = 10_000_000_000L
+        val hour = 3_600_000L
+
+        // 個人（LINE 一對一）：2 小時前（舊）
+        val personalKey = MessageRepository.buildConversationKey(AppSource.LINE, "小明")
+        repository.recordIncomingBatch(
+            personalKey,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "小明",
+                    messageText = "個人的舊訊息",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = now - 2 * hour,
+                ),
+            ),
+        )
+
+        // 群組（LINE 群組）：2 小時前（舊）
+        val groupKey = MessageRepository.buildConversationKey(AppSource.LINE, "歡樂家庭")
+        repository.recordIncomingBatch(
+            groupKey,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "歡樂家庭",
+                    subSender = "小華",
+                    messageText = "群組的舊訊息",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = now - 2 * hour,
+                    isGroupChat = true,
+                ),
+            ),
+        )
+
+        // LINE WORKS：2 小時前（舊）
+        val worksKey = MessageRepository.buildConversationKey(AppSource.LINE_WORKS, "同事")
+        repository.recordIncomingBatch(
+            worksKey,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE_WORKS,
+                    senderName = "同事",
+                    messageText = "WORKS 的舊訊息",
+                    packageName = AppSource.LINE_WORKS.primaryPackageName,
+                    timestamp = now - 2 * hour,
+                ),
+            ),
+        )
+
+        // 個人保留 1 小時（舊訊息應被刪）、群組保留 24 小時（保留）、WORKS 不限（保留）
+        repository.purgeExpiredMessagesByCategory(
+            personalHours = 1,
+            groupHours = 24,
+            worksHours = 0,
+            nowMillis = now,
+        )
+
+        assertEquals(
+            "個人的過期訊息應被刪除",
+            0,
+            repository.getRecentMessagesForNotification(personalKey, limit = 10).size,
+        )
+        assertEquals(
+            "群組保留 24 小時，2 小時前的訊息應保留",
+            1,
+            repository.getRecentMessagesForNotification(groupKey, limit = 10).size,
+        )
+        assertEquals(
+            "LINE WORKS 設為不限，訊息應保留",
+            1,
+            repository.getRecentMessagesForNotification(worksKey, limit = 10).size,
+        )
+    }
+
+    /**
+     * 「跟隨全部」：類別未設定時，應套用全部設定的時長。
+     */
+    @Test
+    fun retentionFallsBackToGlobalWhenCategoryNotSet() {
+        val followAll = UserPreferences(
+            historyRetentionHours = 12,
+            retentionPersonalHours = -1,
+            retentionGroupHours = -1,
+            retentionWorksHours = -1,
+        )
+        assertEquals("個人應跟隨全部", 12, followAll.effectivePersonalRetentionHours)
+        assertEquals("群組應跟隨全部", 12, followAll.effectiveGroupRetentionHours)
+        assertEquals("LINE WORKS 應跟隨全部", 12, followAll.effectiveWorksRetentionHours)
+        assertTrue("三個類別都跟隨全部", followAll.allRetentionFollowGlobal)
+
+        val overridden = followAll.copy(
+            retentionPersonalHours = 1,
+            retentionGroupHours = 0,
+        )
+        assertEquals("個人使用自己的設定", 1, overridden.effectivePersonalRetentionHours)
+        assertEquals("群組設為不限", 0, overridden.effectiveGroupRetentionHours)
+        assertEquals("LINE WORKS 仍跟隨全部", 12, overridden.effectiveWorksRetentionHours)
+        assertFalse("已有類別覆寫，不再是全部跟隨", overridden.allRetentionFollowGlobal)
+    }
+
+    /**
+     * 對話則數上限：超過上限時應自動淘汰該對話最舊的訊息。
+     */
+    @Test
+    fun conversationMaxRetainedTrimsOldestMessages() = kotlinx.coroutines.test.runTest {
+        val convKey = MessageRepository.buildConversationKey(AppSource.LINE, "小明")
+        repository.recordIncomingBatch(
+            convKey,
+            (1..6).map { index ->
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "小明",
+                    messageText = "第 $index 則",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = index * 1_000L,
+                )
+            },
+        )
+
+        // 上限設為 3 則（個人分類上限 = 3）
+        repository.trimConversationToLimit(
+            conversationKey = convKey,
+            personalMax = 3,
+            groupMax = 3,
+            worksMax = 3,
+        )
+
+        val stored = repository.getRecentMessagesForNotification(convKey, limit = 100)
+        assertEquals("應只保留上限 3 則", 3, stored.size)
+        assertEquals(
+            "應保留最新的三則",
+            listOf("第 4 則", "第 5 則", "第 6 則"),
+            stored.map { it.messageText },
+        )
+    }
+
+    /**
+     * 調降則數上限時，應立即淘汰超出上限的最舊訊息。
+     */
+    @Test
+    fun loweringLimitRemovesOldestImmediately() = kotlinx.coroutines.test.runTest {
+        val convKey = MessageRepository.buildConversationKey(AppSource.LINE, "小明")
+        repository.recordIncomingBatch(
+            convKey,
+            (1..5).map { index ->
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "小明",
+                    messageText = "訊息 $index",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = index * 1_000L,
+                )
+            },
+        )
+        assertEquals(5, repository.getRecentMessagesForNotification(convKey, limit = 100).size)
+
+        // 使用者把上限調降為 2 則
+        repository.trimPerConversationLimits(personalMax = 2, groupMax = 2, worksMax = 2)
+
+        val stored = repository.getRecentMessagesForNotification(convKey, limit = 100)
+        assertEquals("調降上限後應立即只留 2 則", 2, stored.size)
+        assertEquals(
+            listOf("訊息 4", "訊息 5"),
+            stored.map { it.messageText },
+        )
+    }
+
+    /**
+     * 設定「全部」保留時長時，只更新全域預設值，
+     * 已個別設定的類別（覆寫）不應被清掉。
+     */
+    @Test
+    fun settingGlobalRetentionKeepsCategoryOverrides() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+        prefsRepo.setAllRetentionHours(300)
+        prefsRepo.setRetentionHoursFor(com.example.data.RetentionScope.PERSONAL, 12)
+
+        // 之後再調整「全部」，個人的 12 小時應保留
+        prefsRepo.setAllRetentionHours(48)
+
+        val prefs = prefsRepo.preferencesFlow.first()
+        assertEquals("全部應更新為 48", 48, prefs.historyRetentionHours)
+        assertEquals("個人的覆寫應保留", 12, prefs.retentionPersonalHours)
+        assertEquals("未設定的群組應跟隨全部", 48, prefs.effectiveGroupRetentionHours)
+        assertEquals("LINE WORKS 應跟隨全部", 48, prefs.effectiveWorksRetentionHours)
+    }
+
+    /**
+     * 訊息則數上限可自訂並持久化，且會被夾在允許範圍內。
+     */
+    @Test
+    fun maxRetainedMessagesPersistsAndClamps() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+
+        prefsRepo.setMaxRetainedMessages(1500)
+        assertEquals(1500, prefsRepo.preferencesFlow.first().maxRetainedMessages)
+
+        // 低於下限 → 夾到最小值
+        prefsRepo.setMaxRetainedMessages(1)
+        assertEquals(
+            com.example.data.UserPreferences.MIN_MAX_RETAINED_MESSAGES,
+            prefsRepo.preferencesFlow.first().maxRetainedMessages,
+        )
+
+        // 高於上限 → 夾到最大值
+        prefsRepo.setMaxRetainedMessages(99_999)
+        assertEquals(
+            com.example.data.UserPreferences.MAX_MAX_RETAINED_MESSAGES,
+            prefsRepo.preferencesFlow.first().maxRetainedMessages,
+        )
+    }
+
+    /**
+     * 多個貼邊氣泡若 Y 相同，必須自動錯開、不可重疊。
+     */
+    @Test
+    fun dockedBubblesWithSameYDoNotOverlap() {
+        val size = 120
+        val resolved = EdgeDockGeometry.resolveNonOverlappingDockYs(
+            desiredYsPx = listOf(500, 500, 500),
+            sizePx = size,
+            minY = 0,
+            maxY = 2000,
+            gapPx = 10,
+        )
+
+        assertEquals("數量應保持一致", 3, resolved.size)
+        // 兩兩之間至少要相隔一個氣泡直徑
+        val sorted = resolved.sorted()
+        sorted.zipWithNext().forEach { (a, b) ->
+            assertTrue(
+                "貼邊氣泡不可重疊（$a 與 $b，直徑 $size）",
+                b - a >= size,
+            )
+        }
+        // 第一個維持在原位置，其餘往下錯開
+        assertEquals(500, sorted.first())
+    }
+
+    /**
+     * 貼邊氣泡錯開時不可超出容器底部；靠近底部時應往上推回。
+     */
+    @Test
+    fun dockedBubblesStayWithinBoundsWhenNearBottom() {
+        val size = 120
+        val maxY = 600
+        val resolved = EdgeDockGeometry.resolveNonOverlappingDockYs(
+            desiredYsPx = listOf(580, 580),
+            sizePx = size,
+            minY = 0,
+            maxY = maxY,
+            gapPx = 0,
+        )
+
+        resolved.forEach { y ->
+            assertTrue("Y 不可小於 0（實際 $y）", y >= 0)
+            assertTrue("Y 不可超出底部（實際 $y，上限 $maxY）", y <= maxY)
+        }
+        val sorted = resolved.sorted()
+        assertTrue(
+            "仍須保持不重疊（${sorted[0]} 與 ${sorted[1]}）",
+            sorted[1] - sorted[0] >= size,
+        )
+    }
+
+    /**
+     * 單一貼邊氣泡維持原本位置（不受防重疊邏輯影響）。
+     */
+    @Test
+    fun singleDockedBubbleKeepsDesiredY() {
+        val resolved = EdgeDockGeometry.resolveNonOverlappingDockYs(
+            desiredYsPx = listOf(420),
+            sizePx = 120,
+            minY = 0,
+            maxY = 1000,
+            gapPx = 10,
+        )
+        assertEquals(listOf(420), resolved)
+    }
+
+    /**
+     * 使用者點擊通知進入 LINE／LINE WORKS 後，來源通知被移除，
+     * 本 App 對應的預覽通知也應一併清除。
+     */
+    @Test
+    fun previewIsClearedWhenSourceNotificationRemovedByUser() {
+        assertTrue(
+            "LINE 通知被使用者移除時，應清除對應的預覽通知",
+            com.example.service.PreviewNotificationCleanupPolicy.shouldClearPreview(
+                removedPackageName = "jp.naver.line.android",
+                signatureConversationKey = "LINE:王小明",
+                wasSelfCancelled = false,
+            ),
+        )
+        assertTrue(
+            "LINE WORKS 通知被使用者移除時，也應清除預覽通知",
+            com.example.service.PreviewNotificationCleanupPolicy.shouldClearPreview(
+                removedPackageName = "com.worksmobile.works",
+                signatureConversationKey = "WORKS:同事",
+                wasSelfCancelled = false,
+            ),
+        )
+    }
+
+    /**
+     * 「替換原始通知」模式是由本 App 主動取消來源通知，
+     * 這種情況不可把剛建立的預覽通知一起刪掉。
+     */
+    @Test
+    fun previewIsKeptWhenAppItselfCancelledSourceNotification() {
+        assertFalse(
+            "本 App 主動取消來源通知時，不應清除預覽通知",
+            com.example.service.PreviewNotificationCleanupPolicy.shouldClearPreview(
+                removedPackageName = "jp.naver.line.android",
+                signatureConversationKey = "LINE:王小明",
+                wasSelfCancelled = true,
+            ),
+        )
+    }
+
+    /**
+     * 非來源 App 的通知、或非本 App 追蹤的通知（例如群組摘要）不應觸發清除。
+     */
+    @Test
+    fun previewIsKeptForUntrackedOrForeignNotifications() {
+        assertFalse(
+            "非 LINE／LINE WORKS 的通知不應清除預覽",
+            com.example.service.PreviewNotificationCleanupPolicy.shouldClearPreview(
+                removedPackageName = "com.android.systemui",
+                signatureConversationKey = "LINE:王小明",
+                wasSelfCancelled = false,
+            ),
+        )
+        assertFalse(
+            "沒有對話鍵（例如群組摘要）不應清除預覽",
+            com.example.service.PreviewNotificationCleanupPolicy.shouldClearPreview(
+                removedPackageName = "jp.naver.line.android",
+                signatureConversationKey = null,
+                wasSelfCancelled = false,
+            ),
+        )
+        assertFalse(
+            "套件為 null 時不應清除預覽",
+            com.example.service.PreviewNotificationCleanupPolicy.shouldClearPreview(
+                removedPackageName = null,
+                signatureConversationKey = "LINE:王小明",
+                wasSelfCancelled = false,
+            ),
+        )
+    }
+
+    /**
+     * 分類則數上限：個人／群組／LINE WORKS 各自以自己的上限淘汰最舊訊息，互不影響。
+     */
+    @Test
+    fun trimToCategoryLimitsRespectsIndependentCaps() = kotlinx.coroutines.test.runTest {
+        val personalKey = MessageRepository.buildConversationKey(AppSource.LINE, "小明")
+        val groupKey = MessageRepository.buildConversationKey(AppSource.LINE, "歡樂家庭")
+        val worksKey = MessageRepository.buildConversationKey(AppSource.LINE_WORKS, "同事")
+
+        // 各寫入 5 則
+        repository.recordIncomingBatch(
+            personalKey,
+            (1..5).map { i ->
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "小明",
+                    messageText = "個人 $i",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = i * 1_000L,
+                )
+            },
+        )
+        repository.recordIncomingBatch(
+            groupKey,
+            (1..5).map { i ->
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "歡樂家庭",
+                    subSender = "小華",
+                    messageText = "群組 $i",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = i * 1_000L,
+                    isGroupChat = true,
+                )
+            },
+        )
+        repository.recordIncomingBatch(
+            worksKey,
+            (1..5).map { i ->
+                IncomingMessagePayload(
+                    source = AppSource.LINE_WORKS,
+                    senderName = "同事",
+                    messageText = "WORKS $i",
+                    packageName = AppSource.LINE_WORKS.primaryPackageName,
+                    timestamp = i * 1_000L,
+                )
+            },
+        )
+
+        // 個人上限 2 則、群組上限 3 則、WORKS 上限 1 則
+        repository.trimPerConversationLimits(personalMax = 2, groupMax = 3, worksMax = 1)
+
+        assertEquals(
+            "個人應只留 2 則",
+            2,
+            repository.getRecentMessagesForNotification(personalKey, limit = 100).size,
+        )
+        assertEquals(
+            "群組應只留 3 則",
+            3,
+            repository.getRecentMessagesForNotification(groupKey, limit = 100).size,
+        )
+        assertEquals(
+            "LINE WORKS 應只留 1 則",
+            1,
+            repository.getRecentMessagesForNotification(worksKey, limit = 100).size,
+        )
+
+        // 留下的必須是最新的
+        assertEquals(
+            listOf("個人 4", "個人 5"),
+            repository.getRecentMessagesForNotification(personalKey, limit = 100).map { it.messageText },
+        )
+    }
+
+    /**
+     * 分類則數上限未設定（-1）時，應跟隨「全部」的則數設定。
+     */
+    @Test
+    fun categoryMaxMessagesFallsBackToGlobal() {
+        val followAll = UserPreferences(
+            maxRetainedMessages = 800,
+            maxRetainedPersonalMessages = -1,
+            maxRetainedGroupMessages = -1,
+            maxRetainedWorksMessages = -1,
+        )
+        assertEquals(800, followAll.effectivePersonalMaxMessages)
+        assertEquals(800, followAll.effectiveGroupMaxMessages)
+        assertEquals(800, followAll.effectiveWorksMaxMessages)
+
+        val overridden = followAll.copy(
+            maxRetainedPersonalMessages = 120,
+            maxRetainedGroupMessages = 1500,
+        )
+        assertEquals("個人使用自己的上限", 120, overridden.effectivePersonalMaxMessages)
+        assertEquals("群組使用自己的上限", 1500, overridden.effectiveGroupMaxMessages)
+        assertEquals("WORKS 仍跟隨全部", 800, overridden.effectiveWorksMaxMessages)
+    }
+
+    /**
+     * 對話專屬上限應覆寫分類上限，且不影響其他對話。
+     */
+    @Test
+    fun conversationOverrideBeatsCategoryLimit() = kotlinx.coroutines.test.runTest {
+        val convA = MessageRepository.buildConversationKey(AppSource.LINE, "小明")
+        val convB = MessageRepository.buildConversationKey(AppSource.LINE, "小華")
+
+        listOf(convA to "小明", convB to "小華").forEach { (key, name) ->
+            repository.recordIncomingBatch(
+                key,
+                (1..60).map { i ->
+                    IncomingMessagePayload(
+                        source = AppSource.LINE,
+                        senderName = name,
+                        messageText = "$name $i",
+                        packageName = AppSource.LINE.primaryPackageName,
+                        timestamp = i * 1_000L,
+                    )
+                },
+            )
+        }
+
+        // 對話 A 設專屬上限 50 則（可設定最小值）；分類上限維持 300 則
+        repository.setConversationMaxRetainedMessages(convA, 50)
+        repository.trimPerConversationLimits(personalMax = 300, groupMax = 300, worksMax = 300)
+
+        assertEquals(
+            "對話 A 應套用專屬上限 50 則",
+            50,
+            repository.getRecentMessagesForNotification(convA, limit = 100).size,
+        )
+        assertEquals(
+            "對話 B 不受影響，應保留全部 60 則",
+            60,
+            repository.getRecentMessagesForNotification(convB, limit = 100).size,
+        )
+
+        // 取消覆寫（-1）後回到分類上限：再補 5 則不應被削減
+        repository.setConversationMaxRetainedMessages(convA, -1)
+        repository.recordIncomingBatch(
+            convA,
+            (61..65).map { i ->
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "小明",
+                    messageText = "小明 $i",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = i * 1_000L,
+                )
+            },
+        )
+        repository.trimConversationToLimit(convA, personalMax = 300, groupMax = 300, worksMax = 300)
+        assertEquals(
+            "取消覆寫後應回到分類上限 300 則，55 則不需刪除",
+            55,
+            repository.getRecentMessagesForNotification(convA, limit = 100).size,
+        )
+    }
+
+    /**
+     * 時間優先：只要設定了保留時長，就只依時間刪除，則數上限不生效。
+     */
+    @Test
+    fun timeRuleTakesPrecedenceOverCountLimit() = kotlinx.coroutines.test.runTest {
+        val convKey = MessageRepository.buildConversationKey(AppSource.LINE, "歡樂家庭")
+        val now = 10_000_000_000L
+        val hour = 3_600_000L
+
+        // 3 則超過 1 小時的舊訊息
+        repository.recordIncomingBatch(
+            convKey,
+            (1..3).map { i ->
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "歡樂家庭",
+                    subSender = "小華",
+                    messageText = "舊 $i",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = now - 2 * hour + i,
+                    isGroupChat = true,
+                )
+            },
+        )
+        // 505 則時長內的新訊息
+        repository.recordIncomingBatch(
+            convKey,
+            (1..505).map { i ->
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "歡樂家庭",
+                    subSender = "小華",
+                    messageText = "新 $i",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = now - 10_000L + i,
+                    isGroupChat = true,
+                )
+            },
+        )
+
+        // 時間規則：群組保留 1 小時 → 舊訊息被刪
+        repository.purgeExpiredMessagesByCategory(
+            personalHours = 0,
+            groupHours = 1,
+            worksHours = 0,
+            nowMillis = now,
+        )
+        assertEquals(
+            "時長規則應刪除 3 則舊訊息",
+            505,
+            repository.getRecentMessagesForNotification(convKey, limit = 1000).size,
+        )
+
+        // 因為群組已設定保留時長，則數上限 500 不應生效
+        repository.trimPerConversationLimits(
+            personalMax = 500,
+            groupMax = 500,
+            worksMax = 500,
+            personalHours = 0,
+            groupHours = 1,
+            worksHours = 0,
+        )
+        assertEquals(
+            "有設定保留時長時，則數上限不應生效",
+            505,
+            repository.getRecentMessagesForNotification(convKey, limit = 1000).size,
+        )
+
+        // 把時長改為「不限」後，則數上限才生效
+        repository.trimPerConversationLimits(
+            personalMax = 500,
+            groupMax = 500,
+            worksMax = 500,
+            personalHours = 0,
+            groupHours = 0,
+            worksHours = 0,
+        )
+        assertEquals(
+            "不限時間時才依則數上限刪除",
+            500,
+            repository.getRecentMessagesForNotification(convKey, limit = 1000).size,
+        )
+    }
+
+    /**
+     * 生效規則的文字摘要：有設定時長時只顯示時間，不限時間時才顯示則數。
+     */
+    @Test
+    fun retentionRuleSummaryFollowsTimePriority() {
+        assertEquals(
+            "1 小時內自動刪除",
+            formatRetentionRule(hours = 1, maxMessages = 500),
+        )
+        assertEquals(
+            "不限時間・最多 300 則",
+            formatRetentionRule(hours = 0, maxMessages = 300),
+        )
+        assertEquals(
+            "12 天 12 小時內自動刪除",
+            formatRetentionRule(hours = 300, maxMessages = 1000),
+        )
+    }
+
+    /**
+     * 即使分類是「不限時間」，對話仍可獨立設定保留時長並生效。
+     */
+    @Test
+    fun conversationCanOverrideTimeEvenWhenCategoryIsUnlimited() = kotlinx.coroutines.test.runTest {
+        val convKey = MessageRepository.buildConversationKey(AppSource.LINE, "歡樂家庭")
+        val now = 10_000_000_000L
+        val hour = 3_600_000L
+
+        repository.recordIncomingBatch(
+            convKey,
+            (1..2).map { i ->
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "歡樂家庭",
+                    subSender = "小華",
+                    messageText = "舊 $i",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = now - 2 * hour + i,
+                    isGroupChat = true,
+                )
+            },
+        )
+        repository.recordIncomingBatch(
+            convKey,
+            (1..2).map { i ->
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "歡樂家庭",
+                    subSender = "小華",
+                    messageText = "新 $i",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = now - 10_000L + i,
+                    isGroupChat = true,
+                )
+            },
+        )
+
+        // 對話專屬：保留 1 小時（分類為不限時間）
+        repository.setConversationRetention(convKey, hours = 1, maxMessages = -1)
+        repository.applyRetentionRulesToConversation(
+            conversationKey = convKey,
+            personalHours = 0,
+            groupHours = 0,
+            worksHours = 0,
+            personalMax = 300,
+            groupMax = 300,
+            worksMax = 300,
+            nowMillis = now,
+        )
+
+        val remaining = repository.getRecentMessagesForNotification(convKey, limit = 100)
+        assertEquals("對話專屬時長應生效，只留下 2 則新訊息", 2, remaining.size)
+        assertEquals(listOf("新 1", "新 2"), remaining.map { it.messageText })
+    }
+
+    /**
+     * 使用者正在該聊天室內時，不應再彈出懸浮氣泡。
+     */
+    @Test
+    fun noBubbleShownForConversationCurrentlyOpen() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+        val pendingIntentStore = PendingIntentStore()
+        val previewManager = PreviewNotificationManager(
+            context = context,
+            messageRepository = repository,
+            pendingIntentStore = pendingIntentStore,
+            avatarStore = AvatarStore(),
+        )
+        val controller = FloatingBubbleOverlayController(
+            context = context,
+            messageRepository = repository,
+            preferencesRepository = prefsRepo,
+            pendingIntentStore = pendingIntentStore,
+            previewNotificationManager = previewManager,
+            avatarStore = AvatarStore(),
+        )
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "王小明")
+
+        repository.recordIncomingBatch(
+            key,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "王小明",
+                    messageText = "在嗎？",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = System.currentTimeMillis(),
+                ),
+            ),
+        )
+
+        // 使用者正在這個聊天室內
+        controller.setActiveConversation(key)
+        controller.showBubbleForConversationNow(key)
+        assertTrue(
+            "正在瀏覽該聊天室時不應顯示氣泡",
+            controller.inAppBubbles.value.none { it.conversationKey == key },
+        )
+
+        // 離開聊天室後，新訊息才需要氣泡
+        controller.setActiveConversation(null)
+        controller.showBubbleForConversationNow(key)
+        assertTrue(
+            "離開聊天室後應正常顯示氣泡",
+            controller.inAppBubbles.value.any { it.conversationKey == key },
+        )
+    }
+
+    /**
+     * 進入聊天室時，該對話**已存在**的氣泡應立即移除（不只是阻止新氣泡）。
+     */
+    @Test
+    fun enteringConversationDismissesExistingBubble() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+        val pendingIntentStore = PendingIntentStore()
+        val previewManager = PreviewNotificationManager(
+            context = context,
+            messageRepository = repository,
+            pendingIntentStore = pendingIntentStore,
+            avatarStore = AvatarStore(),
+        )
+        val controller = FloatingBubbleOverlayController(
+            context = context,
+            messageRepository = repository,
+            preferencesRepository = prefsRepo,
+            pendingIntentStore = pendingIntentStore,
+            previewNotificationManager = previewManager,
+            avatarStore = AvatarStore(),
+        )
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "王小明")
+
+        repository.recordIncomingBatch(
+            key,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "王小明",
+                    messageText = "在嗎？",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = System.currentTimeMillis(),
+                ),
+            ),
+        )
+
+        // 先讓氣泡出現
+        controller.showBubbleForConversationNow(key)
+        assertTrue(
+            "氣泡應先出現",
+            controller.inAppBubbles.value.any { it.conversationKey == key },
+        )
+
+        // 使用者進入該聊天室 → 既有氣泡應立即被移除
+        controller.setActiveConversation(key)
+        // dismissBubble 會 post 到主執行緒，這裡讓 main looper 跑完
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(
+            "進入聊天室後，既有的氣泡應被移除",
+            controller.inAppBubbles.value.none { it.conversationKey == key },
+        )
+
+        controller.setActiveConversation(null)
+    }
+
+    /**
+     * 群組聊天頁標題下方不再顯示「來自群組…」，只顯示訊息則數。
+     */
+    @Test
+    fun groupDetailHeaderShowsOnlyMessageCount() {
+        val convKey = MessageRepository.buildConversationKey(AppSource.LINE, "歡樂家庭")
+        val messages = listOf(
+            MessageRecord(
+                id = 1L,
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                senderName = "歡樂家庭",
+                subSender = "小華",
+                messageText = "早安",
+                packageName = AppSource.LINE.primaryPackageName,
+                timestamp = 1_000L,
+                isGroupChat = true,
+            ),
+        )
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                ConversationDetailScreen(
+                    messages = messages,
+                    enhancedNotificationEnabled = true,
+                    showBackButton = true,
+                    applyBottomNavInsets = false,
+                    onBack = {},
+                    onToggleEnhancedNotification = {},
+                    onDeleteConversation = {},
+                    onOpenExternalChat = { _, _ -> },
+                    onMessageCopied = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("共 1 則").assertExists()
+        composeRule.onNodeWithText("來自群組「歡樂家庭」• 共 1 則").assertDoesNotExist()
+    }
+
+    /**
+     * 個別聊天控制頁應有搜尋欄，且可分開收合個人／群組清單。
+     */
+    @Test
+    fun chatControlsHasSearchAndCollapseToggles() {
+        composeRule.setContent {
+            LinePreviewTheme {
+                ChatControlsScreen(
+                    uiState = MainUiState(),
+                    onToggleChatEnhanced = { _, _ -> },
+                    onDeleteConversation = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("chat_controls_search").assertExists()
+        composeRule.onNodeWithTag("chat_controls_personal_toggle", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("chat_controls_group_toggle", useUnmergedTree = true).assertExists()
+    }
+
+    /**
+     * 搜尋欄高度必須足以完整顯示文字，不可被裁切，且樣式與首頁一致（38dp 膠囊）。
+     */
+    @Test
+    fun chatControlsSearchFieldIsTallEnoughForText() {
+        composeRule.setContent {
+            LinePreviewTheme {
+                ChatControlsScreen(
+                    uiState = MainUiState(),
+                    onToggleChatEnhanced = { _, _ -> },
+                    onDeleteConversation = {},
+                )
+            }
+        }
+
+        val fieldBounds = composeRule.onNodeWithTag("chat_controls_search")
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val textBounds = composeRule.onNodeWithText("搜尋聯絡人或群組…", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+
+        // 文字必須完整位於輸入區內（上下都不被裁切）
+        assertTrue(
+            "文字頂部應在輸入區內（文字頂=${textBounds.top}, 區頂=${fieldBounds.top}）",
+            textBounds.top >= fieldBounds.top,
+        )
+        assertTrue(
+            "文字底部應在輸入區內（文字底=${textBounds.bottom}, 區底=${fieldBounds.bottom}）",
+            textBounds.bottom <= fieldBounds.bottom,
+        )
+        // 與首頁搜尋欄一致：高度 38dp 的膠囊，不可再變成過大的輸入框
+        val density = context.resources.displayMetrics.density
+        assertTrue(
+            "搜尋欄高度應為 38dp 左右（實際=${fieldBounds.height}px）",
+            fieldBounds.height <= 44f * density,
+        )
+    }
+
+    /**
      * 依 WCAG 2.x 相對亮度公式計算兩個不透明色的對比度。
      */
     private fun contrastRatio(
@@ -3957,6 +5117,72 @@ class ExampleRobolectricTest {
         assertEquals(singleBounds.height, multiBounds.height, 1.0f)
     }
 
+    /**
+     * 「自訂保留設定」對話框的摘要必須顯示實際設定的則數，
+     * 不可寫死 300 則（使用者設 500 則時要顯示 500）。
+     */
+    @Test
+    fun customRetentionDialogShowsActualConfiguredMaxMessages() {
+        var savedMax = -1
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                SettingsScreen(
+                    uiState = MainUiState(
+                        preferences = UserPreferences(
+                            historyRetentionHours = 0,
+                            maxRetainedMessages = 500,
+                        ),
+                    ),
+                    onToggleCaptureLine = {},
+                    onToggleCaptureLineWorks = {},
+                    onToggleCaptureGroups = {},
+                    onToggleStackedNotification = {},
+                    onToggleQuietPreview = {},
+                    onToggleKeepOriginalNotification = {},
+                    onToggleReplaceOriginalNotification = {},
+                    onToggleReplaceWithSound = {},
+                    onChangeReplaceSoundMode = {},
+                    onPickSystemNotificationSound = {},
+                    onResetSystemNotificationSound = {},
+                    onRefreshCapturedSounds = {},
+                    onPreviewCurrentSound = {},
+                    onHistoryRetentionChange = {},
+                    onRetentionScopeChange = { _, _ -> },
+                    onMaxRetainedMessagesChange = { savedMax = it },
+                    onMaxRetainedMessagesScopeChange = { _, _ -> },
+                    onPurgeExpiredNow = {},
+                    onThemeModeChange = {},
+                    onRequestNotificationAccess = {},
+                    onRequestPostNotification = {},
+                    onTriggerLineTestBurst = {},
+                    onTriggerWorksTestBurst = {},
+                    onClearAllHistory = {},
+                )
+            }
+        }
+
+        // 開啟「自訂」對話框
+        composeRule.onNodeWithTag("retention_dropdown").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("retention_dropdown_option_6").performClick()
+        composeRule.waitForIdle()
+
+        // 摘要應顯示實際的 500 則，而非寫死的 300 則
+        composeRule.onNodeWithText(
+            "目前設定：不限時間，最多保留 500 則",
+        ).assertExists()
+        composeRule.onNodeWithText(
+            "目前設定：不限時間，最多保留 300 則",
+        ).assertDoesNotExist()
+
+        // 對話框內的則數欄位可調整，並回傳新值
+        composeRule.onNodeWithTag("retention_max_messages_input").performTextReplacement("800")
+        composeRule.onNodeWithTag("retention_dialog_confirm").performClick()
+        composeRule.waitForIdle()
+        assertEquals("確認後應回傳新的則數上限", 800, savedMax)
+    }
+
     @Test
     fun settingsCustomRetentionAndUninstalledSourceDisabledBehavior() {
         assertEquals("2 天 5 小時", formatRetentionLabel(53))
@@ -3987,6 +5213,9 @@ class ExampleRobolectricTest {
                     onRefreshCapturedSounds = {},
                     onPreviewCurrentSound = {},
                     onHistoryRetentionChange = { savedRetention = it },
+                    onRetentionScopeChange = { _, _ -> },
+                    onMaxRetainedMessagesChange = {},
+                    onMaxRetainedMessagesScopeChange = { _, _ -> },
                     onPurgeExpiredNow = {},
                     onThemeModeChange = {},
                     onRequestNotificationAccess = {},
@@ -4335,6 +5564,9 @@ class ExampleRobolectricTest {
                     onRefreshCapturedSounds = {},
                     onPreviewCurrentSound = {},
                     onHistoryRetentionChange = {},
+                    onRetentionScopeChange = { _, _ -> },
+                    onMaxRetainedMessagesChange = {},
+                    onMaxRetainedMessagesScopeChange = { _, _ -> },
                     onThemeModeChange = {},
                     onPurgeExpiredNow = {},
                     onRequestNotificationAccess = {},
@@ -4393,9 +5625,9 @@ class ExampleRobolectricTest {
             }
         }
 
-        // Only personal contacts are listed, group chats are excluded.
+        // 個人聯絡人列在個人區塊，群組則列在群組區塊
         composeRule.onNodeWithText("王小明").assertExists()
-        composeRule.onNodeWithText("工作群組").assertDoesNotExist()
+        composeRule.onNodeWithText("工作群組").assertExists()
         composeRule.onNodeWithText("LINE · 個人").assertExists()
         composeRule.onNodeWithTag("chat_control_avatar_0").assertExists()
         composeRule.onNodeWithTag("chat_control_switch_0").assertExists()
@@ -4418,7 +5650,8 @@ class ExampleRobolectricTest {
         }
 
         composeRule.onNodeWithText("目前沒有個人訊息紀錄，收到或測試個人訊息後即可在此個別控制。").assertExists()
-        composeRule.onNodeWithText("個人聯絡人 0 位").assertExists()
+        composeRule.onNodeWithText("個人聯絡人").assertExists()
+        composeRule.onNodeWithText("0 位").assertExists()
     }
 }
 

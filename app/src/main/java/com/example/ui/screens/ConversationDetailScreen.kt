@@ -66,8 +66,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material3.ripple
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -174,6 +178,7 @@ private class LineIncomingBubbleShape(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun ConversationDetailScreen(
     messages: List<MessageRecord>,
@@ -190,6 +195,17 @@ fun ConversationDetailScreen(
     onMessageCopied: () -> Unit,
     replyActionLabel: String? = null,
     onSendDirectReply: ((String) -> Boolean)? = null,
+    /**
+     * 手動指派群組成員頭像。
+     *
+     * LINE 的群組通知不保證附帶成員個人頭像，因此提供手動設定：
+     * 長按成員頭像（或上方成員 chip）即可從相簿選圖。
+     */
+    onSetMemberAvatar: ((memberName: String, bitmap: Bitmap) -> Unit)? = null,
+    /** 刪除單一則訊息（長按訊息 → 功能框 → 刪除）。 */
+    onDeleteMessage: ((MessageRecord) -> Unit)? = null,
+    /** 分享訊息文字到其他 App（長按訊息 → 功能框 → 分享）。 */
+    onShareMessage: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -206,6 +222,47 @@ fun ConversationDetailScreen(
     val isGroup = messages.any { it.isGroupChat } || groupMembers.isNotEmpty()
     var selectedMember by remember(conversationKey) { mutableStateOf<String?>(null) }
     val activeMemberFilter = selectedMember?.takeIf { it in groupMembers }
+
+    // ---- 長按訊息功能框（複製／截圖／刪除）----
+    var actionMessage by remember { mutableStateOf<MessageRecord?>(null) }
+    var deleteTargetMessage by remember { mutableStateOf<MessageRecord?>(null) }
+    var screenshotSelection by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var listOriginInWindow by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var listSizeInWindow by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    var capturingScreenshot by remember { mutableStateOf(false) }
+    val rootView = androidx.compose.ui.platform.LocalView.current.rootView
+    val screenshotScope = androidx.compose.runtime.rememberCoroutineScope()
+    val screenshotContext = androidx.compose.ui.platform.LocalContext.current
+
+    // 手動指派成員頭像：記錄「正在等待選圖」的成員，選圖後解碼並存檔。
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+    var pendingAvatarMember by remember { mutableStateOf<String?>(null) }
+    val avatarPickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        val member = pendingAvatarMember
+        pendingAvatarMember = null
+        if (uri != null && member != null && onSetMemberAvatar != null) {
+            val bmp = runCatching {
+                appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream)
+                }
+            }.getOrNull()
+            if (bmp != null) {
+                onSetMemberAvatar.invoke(member, bmp)
+            }
+        }
+    }
+    val launchAvatarPicker: (String) -> Unit = { member ->
+        if (onSetMemberAvatar != null) {
+            pendingAvatarMember = member
+            avatarPickerLauncher.launch(
+                androidx.activity.result.PickVisualMediaRequest(
+                    androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
+                ),
+            )
+        }
+    }
     val displayedMessages = remember(messages, activeMemberFilter) {
         if (activeMemberFilter == null) {
             messages
@@ -239,6 +296,68 @@ fun ConversationDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+
+    // 長按訊息後的功能框：複製 / 截圖 / 分享 / 刪除
+    val messageForActions = actionMessage
+    if (messageForActions != null) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { actionMessage = null },
+        ) {
+            com.example.ui.components.MessageActionsCard(
+                onCopy = {
+                    clipboard.setText(AnnotatedString(messageForActions.messageText))
+                    onMessageCopied()
+                    actionMessage = null
+                },
+                onScreenshot = {
+                    val inset = 16f
+                    screenshotSelection = androidx.compose.ui.geometry.Rect(
+                        inset,
+                        inset,
+                        (listSizeInWindow.width.toFloat() - inset).coerceAtLeast(inset + 120f),
+                        (listSizeInWindow.height.toFloat() - inset).coerceAtLeast(inset + 120f),
+                    )
+                    actionMessage = null
+                },
+                onShare = {
+                    onShareMessage?.invoke(messageForActions.messageText)
+                    actionMessage = null
+                },
+                onDelete = {
+                    deleteTargetMessage = messageForActions
+                    actionMessage = null
+                },
+            )
+        }
+    }
+
+    // 刪除單則訊息的確認
+    val deleteTarget = deleteTargetMessage
+    if (deleteTarget != null) {
+        AlertDialog(
+            onDismissRequest = { deleteTargetMessage = null },
+            title = { Text("刪除這則訊息？") },
+            text = {
+                Text("只會從本機的預覽紀錄移除，不會影響 LINE 或 LINE WORKS 內的原始訊息。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteTargetMessage = null
+                        onDeleteMessage?.invoke(deleteTarget)
+                    },
+                    modifier = Modifier.testTag("confirm_delete_message"),
+                ) {
+                    Text("刪除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTargetMessage = null }) {
                     Text("取消")
                 }
             },
@@ -348,10 +467,11 @@ fun ConversationDetailScreen(
                                     if (activeMemberFilter != null) {
                                         "${activeMemberFilter}：${displayedMessages.size} 則（共 ${messages.size} 則）"
                                     } else {
-                                        "來自群組「${latest.senderName}」• 共 ${messages.size} 則"
+                                        // 群組名稱已在標題顯示，這裡只顯示目前訊息數量
+                                        "共 ${messages.size} 則"
                                     }
                                 } else {
-                                    "共 ${messages.size} 則 • 點擊氣泡可複製"
+                                    "共 ${messages.size} 則"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isGroup) {
@@ -443,8 +563,12 @@ fun ConversationDetailScreen(
                         groupMembers.forEach { member ->
                             val isMemberSelected = activeMemberFilter == member
                             val memberChipBitmap = latest?.let {
-                                avatarBitmaps[AvatarStore.buildMemberAvatarKey(it.conversationKey, member)]
-                                    ?: avatarBitmaps[MessageRepository.buildConversationKey(it.source, member)]
+                                com.example.ui.components.resolveGroupMemberAvatar(
+                                    avatarBitmaps = avatarBitmaps,
+                                    conversationKey = it.conversationKey,
+                                    source = it.source,
+                                    memberName = member,
+                                )
                             }
                             Surface(
                                 color = if (isMemberSelected) brand.groupAccent else brand.groupSecondaryContainer,
@@ -457,9 +581,13 @@ fun ConversationDetailScreen(
                                         color = if (isMemberSelected) brand.groupAccent else brand.groupBorder,
                                         shape = RoundedCornerShape(999.dp),
                                     )
-                                    .clickable {
-                                        selectedMember = if (isMemberSelected) null else member
-                                    }
+                                    .combinedClickable(
+                                        onClick = {
+                                            selectedMember = if (isMemberSelected) null else member
+                                        },
+                                        // 長按成員 chip → 從相簿指派該成員的頭像
+                                        onLongClick = { launchAvatarPicker(member) },
+                                    )
                                     .testTag("member_filter_$member"),
                             ) {
                                 Row(
@@ -527,11 +655,21 @@ fun ConversationDetailScreen(
             }
             val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
-            LazyColumn(
-                state = listState,
+            // 訊息列表外層 Box：同時承載「截圖選取框」覆蓋層，
+            // 並記錄列表在視窗中的位置，供截圖時換算擷取區域。
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .onGloballyPositioned {
+                        listOriginInWindow = it.positionInWindow()
+                        listSizeInWindow = it.size
+                    },
+            ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
                     .background(canvasColor),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -576,8 +714,12 @@ fun ConversationDetailScreen(
                     // 群組成員優先顯示個人大頭貼；抓不到時「不」退回群組預設圖，
                     // 而是留空讓 SenderAvatar 改顯示成員名稱首字母，避免所有成員長得一樣。
                     val rowAvatarBitmap = if (isMsgGroup && rowMemberName != null) {
-                        avatarBitmaps[AvatarStore.buildMemberAvatarKey(msg.conversationKey, rowMemberName)]
-                            ?: avatarBitmaps[MessageRepository.buildConversationKey(msg.source, rowMemberName)]
+                        com.example.ui.components.resolveGroupMemberAvatar(
+                            avatarBitmaps = avatarBitmaps,
+                            conversationKey = msg.conversationKey,
+                            source = msg.source,
+                            memberName = rowMemberName,
+                        )
                     } else {
                         avatarBitmap
                     }
@@ -591,15 +733,58 @@ fun ConversationDetailScreen(
                         isFirstInBurst = isFirstInBurst,
                         isMsgUnread = isMsgUnread,
                         formattedTime = timeFormatter.format(Date(msg.timestamp)),
-                        onCopy = {
-                            clipboard.setText(AnnotatedString(msg.messageText))
-                            onMessageCopied()
-                        },
+                        // 長按訊息 → 顯示功能框（複製文字／截圖／刪除）
+                        onRequestActions = { actionMessage = msg },
                         onOpenAttachment = if (rowAttachmentFile != null) {
                             { viewerAttachment = rowAttachmentFile to msg }
                         } else {
                             null
                         },
+                        // 長按成員頭像 → 從相簿指派該成員的頭像
+                        onLongPressAvatar = if (isMsgGroup && rowMemberName != null) {
+                            { launchAvatarPicker(rowMemberName) }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+
+                // 截圖選取框覆蓋層（擷取瞬間會暫時隱藏，避免被拍進圖片）
+                val selection = screenshotSelection
+                if (selection != null && !capturingScreenshot) {
+                    com.example.ui.components.ScreenshotSelectionOverlay(
+                        initialRect = selection,
+                        onCancel = { screenshotSelection = null },
+                        onConfirm = { rect ->
+                            capturingScreenshot = true
+                            screenshotScope.launch {
+                                // 等兩個 frame，確保覆蓋層已從畫面移除再擷取
+                                androidx.compose.runtime.withFrameNanos { }
+                                androidx.compose.runtime.withFrameNanos { }
+                                val origin = listOriginInWindow
+                                val region = android.graphics.Rect(
+                                    (origin.x + rect.left).toInt(),
+                                    (origin.y + rect.top).toInt(),
+                                    (origin.x + rect.right).toInt(),
+                                    (origin.y + rect.bottom).toInt(),
+                                )
+                                val bmp = com.example.ui.components.MessageScreenshot
+                                    .captureRegion(rootView, region)
+                                val saved = bmp?.let {
+                                    com.example.ui.components.MessageScreenshot
+                                        .saveToGallery(screenshotContext, it)
+                                }
+                                screenshotSelection = null
+                                capturingScreenshot = false
+                                android.widget.Toast.makeText(
+                                    screenshotContext,
+                                    if (saved != null) "截圖已儲存" else "截圖失敗",
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
@@ -685,8 +870,10 @@ private fun LineChatBubbleRow(
     isFirstInBurst: Boolean,
     isMsgUnread: Boolean,
     formattedTime: String,
-    onCopy: () -> Unit,
+    onRequestActions: () -> Unit,
     onOpenAttachment: (() -> Unit)? = null,
+    /** 長按成員頭像 → 手動指派該成員的頭像（僅群組成員可用）。 */
+    onLongPressAvatar: (() -> Unit)? = null,
 ) {
     val brand = LocalBrandColors.current
     val bubbleShape = remember(isFirstInBurst) { LineIncomingBubbleShape(showTail = isFirstInBurst) }
@@ -722,13 +909,23 @@ private fun LineChatBubbleRow(
         if (isFirstInBurst) {
             val memberName = msg.subSender?.trim()?.takeIf { it.isNotEmpty() }
             val showPersonalStyleAvatar = !isGroup || memberName != null
+            val avatarModifier = if (onLongPressAvatar != null && memberName != null) {
+                Modifier
+                    .testTag("chat_row_avatar_${msg.id}")
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = onLongPressAvatar,
+                    )
+            } else {
+                Modifier.testTag("chat_row_avatar_${msg.id}")
+            }
             SenderAvatar(
                 bitmap = avatarBitmap,
                 senderName = memberName ?: msg.senderName,
                 source = msg.source,
                 isGroupChat = !showPersonalStyleAvatar,
                 size = avatarSlotSize,
-                modifier = Modifier.testTag("chat_row_avatar_${msg.id}"),
+                modifier = avatarModifier,
             )
         } else {
             Spacer(modifier = Modifier.width(avatarSlotSize))
@@ -790,7 +987,7 @@ private fun LineChatBubbleRow(
                         modifier = Modifier
                             .combinedClickable(
                                 onClick = {},
-                                onLongClick = onCopy,
+                                onLongClick = onRequestActions,
                             )
                             .testTag("chat_bubble_${msg.id}"),
                     ) {
@@ -829,7 +1026,7 @@ private fun LineChatBubbleRow(
                                 //（點連結開瀏覽器、點其餘或長按皆複製），
                                 // 外層不攔截，避免兩層手勢互相搶奪。
                                 onClick = {},
-                                onLongClick = onCopy,
+                                onLongClick = onRequestActions,
                             )
                             .padding(
                                 start = if (isFirstInBurst) 19.dp else 13.dp,
@@ -856,7 +1053,7 @@ private fun LineChatBubbleRow(
                                         ),
                                         color = bubbleTextColor,
                                         linkColor = brand.linkText,
-                                        onCopyText = onCopy,
+                                        onLongPressText = onRequestActions,
                                         modifier = Modifier.testTag("chat_bubble_text_${msg.id}"),
                                     )
                                 }
@@ -870,7 +1067,7 @@ private fun LineChatBubbleRow(
                                 ),
                                 color = bubbleTextColor,
                                 linkColor = brand.linkText,
-                                onCopyText = onCopy,
+                                onLongPressText = onRequestActions,
                                 modifier = Modifier.testTag("chat_bubble_text_${msg.id}"),
                             )
                         }

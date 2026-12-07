@@ -109,13 +109,42 @@ fun InAppFloatingBubblesLayer(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val maxW = maxWidth.value
         val maxH = maxHeight.value
+        val density = LocalDensity.current
+        val dockedSizePx = with(density) {
+            preferences.dockedSizeDp.coerceIn(32, 80).dp.toPx().toInt()
+        }
+        val dockedGapPx = with(density) { 6.dp.toPx().toInt() }
+        val maxDockY = with(density) {
+            (maxHeight.toPx() - dockedSizePx).toInt().coerceAtLeast(0)
+        }
 
-        bubbles.forEach { state ->
+        // 多個貼邊氣泡若 Y 相同會互相覆蓋，這裡統一算出彼此不重疊的 Y。
+        val dockedIndices = bubbles.indices.filter { bubbles[it].isEdgeDocked }
+        val resolvedDockYs: Map<Int, Int> = if (dockedIndices.size <= 1) {
+            emptyMap()
+        } else {
+            val desired = dockedIndices.map { index ->
+                with(density) {
+                    bubbles[index].offsetYDp.dp.toPx().roundToInt().coerceIn(0, maxDockY)
+                }
+            }
+            val resolved = EdgeDockGeometry.resolveNonOverlappingDockYs(
+                desiredYsPx = desired,
+                sizePx = dockedSizePx,
+                minY = 0,
+                maxY = maxDockY,
+                gapPx = dockedGapPx,
+            )
+            dockedIndices.zip(resolved).toMap()
+        }
+
+        bubbles.forEachIndexed { index, state ->
             InteractiveFloatingBubble(
                 state = state,
                 preferences = preferences,
                 maxContainerWidthDp = maxW,
                 maxContainerHeightDp = maxH,
+                dockedOffsetYOverridePx = resolvedDockYs[index],
                 onPositionChanged = { xDp, yDp ->
                     onDragMoved(state.conversationKey, xDp, yDp)
                 },
@@ -159,6 +188,11 @@ fun InteractiveFloatingBubble(
     onTapBubble: () -> Unit,
     onTapMessageText: () -> Unit,
     onAutoHidden: () -> Unit,
+    /**
+     * 貼邊時的 Y 位置（px）。由外層統一計算，確保多個貼邊氣泡彼此不重疊；
+     * 傳 null 時退回依自身位置計算。
+     */
+    dockedOffsetYOverridePx: Int? = null,
     modifier: Modifier = Modifier,
 ) {
     val brand = LocalBrandColors.current
@@ -335,7 +369,7 @@ fun InteractiveFloatingBubble(
             screenWidthPx = maxContainerWidthPx.toInt(),
             dockRight = state.dockedRightEdge,
         )
-        val dockedOffsetY = with(density) {
+        val dockedOffsetY = dockedOffsetYOverridePx ?: with(density) {
             clampedY.dp.toPx().roundToInt()
                 .coerceIn(0, (maxContainerHeightPx - circleDiameterPx).toInt().coerceAtLeast(0))
         }
