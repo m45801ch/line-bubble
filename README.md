@@ -7,7 +7,6 @@
 <img width="144" height="320" alt="Screenshot_2026-12-07-20-08-51-321_com teslacoilsw launcher_結果" src="https://github.com/user-attachments/assets/eca0eb94-5c87-4026-a7ba-98c693a5bece" />
 <img width="144" height="320" alt="Screenshot_2026-12-07-20-07-29-075_com aistudio linepreview kxrqmw_結果" src="https://github.com/user-attachments/assets/8b6cc6a7-d36f-42b0-bee8-f4814f9a3e0f" />
 <img width="144" height="320" alt="Screenshot_2026-12-07-20-07-06-526_com aistudio linepreview kxrqmw_結果" src="https://github.com/user-attachments/assets/1824f7aa-efd9-4a13-8a9c-d9b595470264" />
-<img width="144" height="320" alt="Screenshot_2026-12-07-20-07-00-688_com aistudio linepreview kxrqmw_結果" src="https://github.com/user-attachments/assets/31eaeb67-8ff6-4b12-9e0a-8dac660dddfa" />
 
 
 ## 核心功能一覽
