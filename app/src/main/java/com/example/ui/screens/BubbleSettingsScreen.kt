@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -72,6 +73,7 @@ import com.example.data.BubbleSwipeAction
 import com.example.data.SwipeDirection
 import com.example.service.ActiveBubbleState
 import com.example.ui.components.CompactSwitch
+import com.example.ui.components.CompactSlider
 import com.example.ui.components.HelpIconButton
 import com.example.ui.components.InteractiveFloatingBubble
 import com.example.ui.components.ThreeDotsMenuButton
@@ -170,7 +172,8 @@ fun BubbleSettingsScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("bubble_settings_lazy_column"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -615,7 +618,7 @@ fun BubbleSettingsScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                Slider(
+                CompactSlider(
                     value = bubblePrefs.bubbleSizeDp.toFloat(),
                     onValueChange = { onBubbleSizeChange((it / 4f).roundToInt() * 4) },
                     valueRange = 44f..88f,
@@ -643,7 +646,7 @@ fun BubbleSettingsScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                Slider(
+                CompactSlider(
                     value = bubblePrefs.bubbleOpacityPercent.toFloat(),
                     onValueChange = { onOpacityChange((it / 5f).roundToInt() * 5) },
                     valueRange = 20f..100f,
@@ -682,7 +685,7 @@ fun BubbleSettingsScreen(
                                 color = MaterialTheme.colorScheme.secondary,
                             )
                         }
-                        Slider(
+                        CompactSlider(
                             value = bubblePrefs.fadedOpacityPercent.toFloat(),
                             onValueChange = { onFadedOpacityChange((it / 5f).roundToInt() * 5) },
                             valueRange = 10f..80f,
@@ -747,7 +750,7 @@ fun BubbleSettingsScreen(
                                 color = MaterialTheme.colorScheme.secondary,
                             )
                         }
-                        Slider(
+                        CompactSlider(
                             value = bubblePrefs.dockedOpacityPercent.toFloat(),
                             onValueChange = { onDockedOpacityChange((it / 5f).roundToInt() * 5) },
                             valueRange = 15f..100f,
@@ -772,7 +775,7 @@ fun BubbleSettingsScreen(
                                 color = MaterialTheme.colorScheme.secondary,
                             )
                         }
-                        Slider(
+                        CompactSlider(
                             value = bubblePrefs.dockedSizeDp.toFloat(),
                             onValueChange = { onDockedSizeChange((it / 4f).roundToInt() * 4) },
                             valueRange = 32f..80f,
@@ -1063,6 +1066,7 @@ private fun ActionPickerDialog(
     )
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun DurationSettingRow(
     title: String,
@@ -1099,12 +1103,17 @@ private fun DurationSettingRow(
         Text(
             text = title,
             style = MaterialTheme.typography.titleSmall,
+            // 標題較長時（例如「小氣泡幾秒後完全關閉隱藏」）需可省略，
+            // 否則會把右側的狀態文字與說明按鈕擠出畫面而顯示不完整。
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         Text(
             text = statusLabel,
             style = MonoCounterStyle,
             color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
         )
         HelpIconButton(
             title = title,
@@ -1115,6 +1124,13 @@ private fun DurationSettingRow(
 
     Spacer(modifier = Modifier.height(6.dp))
 
+    // 版面與其他時間設定（如「顯示幾秒後變為透明」、「閒置多久後貼邊」）完全一致：
+    // 沿用原本的 horizontalScroll + Row 單行排列，不換行。
+    //
+    // Material 的 FilterChip 內部以 weight(1f, fill = false) 放置標籤，
+    // 在受限寬度下會把標籤壓縮到最小寬度，導致「設定：0 小時 12 分 34 秒」
+    // 這類文字溢出到畫面右側之外。為標籤設定最小寬度即可讓 chip 依內容
+    // 取得完整寬度（約 144dp），在 360dp 寬的畫面中仍完整可見。
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1145,8 +1161,15 @@ private fun DurationSettingRow(
                         val (h, m, s) = BubblePreferences.splitHms(currentSeconds)
                         "設定：$h 小時 $m 分 $s 秒"
                     } else {
-                        "自行輸入（時／分／秒）"
+                        // 使用與已設定時相同的前綴（「設定：」），
+                        // 但文字保持簡短，避免 chip 過寬而擠出畫面右側。
+                        // 原本的「自行輸入（時／分／秒）」自然寬度約 165dp，
+                        // 加上「永不」chip 後會超出螢幕右緣。
+                        "設定：自行輸入"
                     },
+                    maxLines = 1,
+                    // 防止 FilterChip 壓縮標籤導致文字溢出到畫面右側之外
+                    modifier = Modifier.widthIn(min = 88.dp),
                 )
             },
             modifier = Modifier.testTag("${chipTagPrefix}_custom_chip"),
@@ -1196,6 +1219,8 @@ private fun DurationPickerDialog(
                 ) {
                     // 三個輸入欄位以 weight 平均分配，並移除重複的 suffix（「小時」label 已足夠），
                     // 避免 OutlinedTextField 的最小寬度導致整列溢出對話框與螢幕邊界。
+                    // textStyle 使用 bodyMedium 讓輸入框高度與文字都更緊湊，
+                    // 確保「秒」欄位的右側不會被切掉。
                     OutlinedTextField(
                         value = hoursText,
                         onValueChange = { raw ->
@@ -1207,10 +1232,10 @@ private fun DurationPickerDialog(
                                 secondsText = "0"
                             }
                         },
-                        label = { Text("小時") },
+                        label = { Text("小時", maxLines = 1) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        textStyle = MaterialTheme.typography.bodyMedium,
+                        textStyle = MaterialTheme.typography.bodySmall,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("duration_hours_input"),
@@ -1227,10 +1252,10 @@ private fun DurationPickerDialog(
                             }
                         },
                         enabled = parsedHours == 0,
-                        label = { Text("分鐘") },
+                        label = { Text("分鐘", maxLines = 1) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        textStyle = MaterialTheme.typography.bodyMedium,
+                        textStyle = MaterialTheme.typography.bodySmall,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("duration_minutes_input"),
@@ -1247,10 +1272,10 @@ private fun DurationPickerDialog(
                             }
                         },
                         enabled = parsedHours == 0,
-                        label = { Text("秒") },
+                        label = { Text("秒", maxLines = 1) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        textStyle = MaterialTheme.typography.bodyMedium,
+                        textStyle = MaterialTheme.typography.bodySmall,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("duration_seconds_input"),

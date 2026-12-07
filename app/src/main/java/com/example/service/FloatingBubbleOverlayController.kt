@@ -93,13 +93,11 @@ class FloatingBubbleOverlayController(
         val latest = recent.lastOrNull() ?: return
         val unreadCount = messageRepository.getUnreadCountForConversation(conversationKey).coerceAtLeast(1)
         val isGroupChat = recent.any { it.isGroupChat || !it.subSender.isNullOrBlank() }
-        val memberAvatar = latest.subSender
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?.let { member ->
-                avatarStore.get(AvatarStore.buildMemberAvatarKey(conversationKey, member))
-                    ?: avatarStore.get(MessageRepository.buildConversationKey(latest.source, member))
-            }
+        // 氣泡一律顯示「對話本身的圖示」：
+        // - 群組：群組自己的圖示，不隨最新訊息的發送者變動，
+        //   讓使用者能穩定辨識「這是哪個群組」；發送者名稱仍顯示在訊息文字上方。
+        // - 個人：該聯絡人的大頭貼。
+        val avatarForBubble = avatarStore.get(conversationKey)
 
         val baseState = ActiveBubbleState(
             conversationKey = conversationKey,
@@ -109,7 +107,7 @@ class FloatingBubbleOverlayController(
             latestMessage = latest.messageText,
             subSender = latest.subSender,
             unreadCount = unreadCount,
-            avatarBitmap = memberAvatar ?: avatarStore.get(conversationKey),
+            avatarBitmap = avatarForBubble,
             timestamp = latest.timestamp,
             isGroupChat = isGroupChat,
         )
@@ -262,9 +260,9 @@ class FloatingBubbleOverlayController(
                 baseState.copy(
                     offsetXDp = preserved.offsetXDp,
                     offsetYDp = preserved.offsetYDp,
-                    // 保留既有的貼邊狀態：氣泡已貼邊時，新訊息到達仍應維持沒入邊緣的效果。
-                    isEdgeDocked = preserved.isEdgeDocked,
-                    dockedRightEdge = preserved.dockedRightEdge,
+                    // 新訊息到達時要「離開貼邊」，完整顯示新的訊息內容；
+                    // 之後仍會依設定的閒置秒數重新貼邊。
+                    isEdgeDocked = false,
                 )
             } else {
                 baseState.copy(offsetXDp = savedX, offsetYDp = savedY)
@@ -278,9 +276,9 @@ class FloatingBubbleOverlayController(
             current[existingIndex] = baseState.copy(
                 offsetXDp = prev.offsetXDp,
                 offsetYDp = prev.offsetYDp,
-                // 保留既有的貼邊狀態：氣泡已貼邊時，新訊息到達仍應維持沒入邊緣的效果。
-                isEdgeDocked = prev.isEdgeDocked,
-                dockedRightEdge = prev.dockedRightEdge,
+                // 新訊息到達時要「離開貼邊」，完整顯示新的訊息內容；
+                // 之後仍會依設定的閒置秒數重新貼邊。
+                isEdgeDocked = false,
                 showMessageOverride = prev.showMessageOverride,
             )
         } else {
@@ -372,37 +370,33 @@ class FloatingBubbleOverlayController(
         val existing = activeSystemOverlays[conversationKey]
         if (existing != null) {
             if (existing.view.isAttachedToWindow) {
-                val wasEdgeDocked = existing.state.isEdgeDocked
-                val dockedRight = existing.state.dockedRightEdge
+                // 新訊息到達時要「離開貼邊」，完整顯示新的訊息內容。
+                // 貼邊位置與方向會保留在 savedPreDockAvatarX/Y 中，
+                // 之後仍會依設定的閒置秒數重新貼邊。
                 existing.state = baseState.copy(
-                    // 保留既有的貼邊狀態：氣泡已貼邊時，新訊息到達仍應維持沒入邊緣的效果。
-                    isEdgeDocked = wasEdgeDocked,
-                    dockedRightEdge = dockedRight,
+                    isEdgeDocked = false,
                     isMessageAutoHidden = false,
                     showMessageOnLeft = existing.state.showMessageOnLeft,
                 )
                 existing.view.visibility = View.VISIBLE
                 existing.view.bind(existing.state, prefs)
-                if (wasEdgeDocked) {
-                    // 已貼邊：重新套用貼邊位置，維持圓形一半沒入螢幕邊緣
-                    dockSystemBubbleToNearestEdge(existing, keepExistingSide = true)
-                } else {
-                    applyAvatarPositionAndMeasure(
-                        managed = existing,
-                        targetAvatarX = existing.savedPreDockAvatarX,
-                        targetAvatarY = existing.savedPreDockY,
-                        prefs = prefs,
-                        hostContext = hostContext,
-                    )
-                    existing.dragBaseAvatarX = existing.avatarX
-                    existing.dragBaseY = existing.avatarY
-                    existing.dragBaseWindowX = existing.layoutParams.x
-                    existing.dragBaseWindowY = existing.layoutParams.y
-                    try {
-                        wm.updateViewLayout(existing.view, existing.layoutParams)
-                    } catch (_: Exception) {
-                    }
+                // 回到貼邊前的原位置，並讓氣泡完整顯示（含最新訊息）
+                applyAvatarPositionAndMeasure(
+                    managed = existing,
+                    targetAvatarX = existing.savedPreDockAvatarX,
+                    targetAvatarY = existing.savedPreDockY,
+                    prefs = prefs,
+                    hostContext = hostContext,
+                )
+                existing.dragBaseAvatarX = existing.avatarX
+                existing.dragBaseY = existing.avatarY
+                existing.dragBaseWindowX = existing.layoutParams.x
+                existing.dragBaseWindowY = existing.layoutParams.y
+                try {
+                    wm.updateViewLayout(existing.view, existing.layoutParams)
+                } catch (_: Exception) {
                 }
+                // 重新計時：靜置達到設定秒數後再次貼邊
                 animateInAndScheduleTimers(existing, prefs)
                 return
             } else {

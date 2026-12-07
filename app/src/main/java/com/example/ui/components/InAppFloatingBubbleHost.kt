@@ -79,6 +79,9 @@ import com.example.data.SwipeDirection
 import com.example.service.ActiveBubbleState
 import com.example.service.BubbleHaptics
 import com.example.service.BubbleSwipePhysics
+import androidx.compose.foundation.isSystemInDarkTheme
+import com.example.ui.theme.BubbleSenderNameDark
+import com.example.ui.theme.BubbleSenderNameLight
 import com.example.ui.theme.LocalBrandColors
 import com.example.ui.theme.MonoCounterStyle
 import kotlinx.coroutines.delay
@@ -400,22 +403,35 @@ fun InteractiveFloatingBubble(
             }
 
             if (state.unreadCount > 0) {
-                val dotSizeDp = (dockedSizeDp * 0.22f).coerceIn(8f, 13f).dp
+                // 貼邊時未讀數字：
+                // 1) 放在大頭貼「圓形邊緣線上」，一半在圓外、一半在圓內，不遮擋頭像；
+                // 2) 位置依貼邊方向調整：靠右貼邊 → 左上；靠左貼邊 → 右上。
+                val badgeSizeDp = (dockedSizeDp * 0.40f).coerceIn(16f, 30f).dp
+                val badgeText = if (state.unreadCount > 99) "99" else state.unreadCount.toString()
+                // 圓心位於容器中央，邊緣線半徑 = 容器半徑；徽章中心落在邊緣線上
+                val badgeOffset = (dockedSizeDp * 0.5f).dp - (badgeSizeDp / 2f)
                 Box(
                     modifier = Modifier
-                        // 圓點放在「露出螢幕內」的那一側（靠右邊時靠左，靠左邊時靠右），
-                        // 對齊圓形內側的圓弧位置。
-                        .align(if (state.dockedRightEdge) Alignment.TopStart else Alignment.TopEnd)
-                        .padding(
-                            start = if (state.dockedRightEdge) (dockedSizeDp * 0.10f).dp else 0.dp,
-                            end = if (state.dockedRightEdge) 0.dp else (dockedSizeDp * 0.10f).dp,
-                            top = (dockedSizeDp * 0.10f).dp,
+                        .align(Alignment.Center)
+                        .offset(
+                            x = if (state.dockedRightEdge) -badgeOffset else badgeOffset,
+                            y = -badgeOffset,
                         )
-                        .size(dotSizeDp)
+                        .size(badgeSizeDp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.error)
-                        .border(1.4.dp, MaterialTheme.colorScheme.surface, CircleShape),
-                )
+                        .border(1.6.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                        .testTag("edge_dock_unread_badge"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = badgeText,
+                        color = Color.White,
+                        fontSize = (dockedSizeDp * 0.21f).coerceIn(9f, 14f).sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
             }
         }
         return
@@ -630,11 +646,18 @@ fun InteractiveFloatingBubble(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Spacer(modifier = Modifier.height(2.dp))
+                            // 群組訊息把「發送者名稱：」前綴以橘色標示，
+                            // 與後方訊息內容的深色文字明顯區隔，一眼分辨誰說的、說了什麼。
                             Text(
-                                text = buildString {
-                                    state.subSender?.let { append("$it：") }
-                                    append(state.latestMessage)
-                                },
+                                text = buildBubbleMessageText(
+                                    subSender = state.subSender,
+                                    message = state.latestMessage,
+                                    senderNameColor = if (isSystemInDarkTheme()) {
+                                        BubbleSenderNameDark
+                                    } else {
+                                        BubbleSenderNameLight
+                                    },
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 2,

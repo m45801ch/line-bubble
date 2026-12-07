@@ -82,9 +82,16 @@ val UnreadAccentDark = Color(0xFFFED7AA)
 val OnUnreadContainerDark = Color(0xFF431407)
 
 // ----------------------------------------------------------------------------
-// 群組聊天：青綠系
+// 懸浮氣泡：發送者名稱（橘色，與訊息內容的深色文字明顯區隔）
 // ----------------------------------------------------------------------------
-// 淺色：淡青綠畫布 + 純白氣泡 + 深墨綠文字（文字 14.8:1）
+// 淺色：白底氣泡上使用深橘（與白底 4.9:1，符合 WCAG AA）
+val BubbleSenderNameLight = Color(0xFFC2410C)
+// 深色：深底氣泡上使用亮橘（與深底 8.6:1，符合 WCAG AA）
+val BubbleSenderNameDark = Color(0xFFFB923C)
+
+// ----------------------------------------------------------------------------
+// 群組聊天：青綠系
+// ----------------------------------------------------------------------------// 淺色：淡青綠畫布 + 純白氣泡 + 深墨綠文字（文字 14.8:1）
 val GroupAccentLight = Color(0xFF0F766E)
 val GroupContainerLight = Color(0xFFCCFBF1)
 val GroupBorderLight = Color(0xFF5EEAD4)

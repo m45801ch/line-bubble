@@ -350,9 +350,29 @@ class BubbleOverlayView(
                     else -> if (isDark) 0xFF60A5FA.toInt() else 0xFF1D4ED8.toInt()
                 },
             )
-            messageTextView.text = buildString {
-                state.subSender?.let { append("$it：") }
-                append(state.latestMessage)
+            // 群組訊息把「發送者名稱：」前綴以橘色標示，
+            // 與後方訊息內容的深色文字明顯區隔，一眼分辨誰說的、說了什麼。
+            val sub = state.subSender?.takeIf { it.isNotBlank() }
+            messageTextView.text = if (sub != null) {
+                val prefix = "$sub："
+                android.text.SpannableString(prefix + state.latestMessage).apply {
+                    setSpan(
+                        android.text.style.ForegroundColorSpan(
+                            if (isDark) 0xFFFB923C.toInt() else 0xFFC2410C.toInt(),
+                        ),
+                        0,
+                        prefix.length,
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                    setSpan(
+                        android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                        0,
+                        prefix.length,
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                }
+            } else {
+                state.latestMessage
             }
         }
 
@@ -681,6 +701,11 @@ class BubbleOverlayView(
         private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFEF4444.toInt()
         }
+        private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
         private val dotBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
         }
@@ -713,15 +738,33 @@ class BubbleOverlayView(
 
         fun desiredWidthPx(): Int {
             val diameterPx = dockedSizeDp * density
-            // 視窗寬度必須完整容納圓形（直徑 + 邊框），否則圓形未貼邊的那一側
-            // 會被 View 邊界裁掉。圓形繪製於視窗中央，因此視窗寬度取圓形外徑即可。
-            val full = diameterPx + ringPaint.strokeWidth
-            return full.toInt().coerceAtLeast((32 * density).toInt())
+            val radiusPx = diameterPx / 2f - ringPaint.strokeWidth / 2f
+            // 未讀徽章位於圓形的 45° 方向（邊緣線上），其外緣會超出圓形；
+            // 視窗必須額外留出空間，否則徽章會被視窗邊界裁切而顯示不完整。
+            val badgeRoom = if (unreadCount > 0) {
+                val badgeR = (radiusPx * 0.32f).coerceIn(8f * density, 14f * density)
+                radiusPx * 0.7071f + badgeR + 1.6f * density + 2f * density
+            } else {
+                0f
+            }
+            val circleHalf = diameterPx / 2f + ringPaint.strokeWidth / 2f
+            val half = maxOf(circleHalf, badgeRoom)
+            return (half * 2f).toInt().coerceAtLeast((32 * density).toInt())
         }
 
         fun desiredHeightPx(): Int {
             val diameterPx = dockedSizeDp * density
-            return (diameterPx + ringPaint.strokeWidth).toInt().coerceAtLeast((36 * density).toInt())
+            val radiusPx = diameterPx / 2f - ringPaint.strokeWidth / 2f
+            // 同理，垂直方向也需為徽章預留空間
+            val badgeRoom = if (unreadCount > 0) {
+                val badgeR = (radiusPx * 0.32f).coerceIn(8f * density, 14f * density)
+                radiusPx * 0.7071f + badgeR + 1.6f * density + 2f * density
+            } else {
+                0f
+            }
+            val circleHalf = diameterPx / 2f + ringPaint.strokeWidth / 2f
+            val half = maxOf(circleHalf, badgeRoom)
+            return (half * 2f).toInt().coerceAtLeast((36 * density).toInt())
         }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -740,7 +783,6 @@ class BubbleOverlayView(
             // 因此圓心恰好落在螢幕邊緣上，圓形的一半沒入螢幕外，
             // 而未貼邊那一側的圓弧因視窗完整容納圓形而不會被裁切。
             val cx = width / 2f
-
             val accent = when {
                 isGroupChat -> 0xFF7C3AED.toInt()
                 source == AppSource.LINE -> PreviewNotificationManager.COLOR_LINE_GREEN
@@ -783,16 +825,23 @@ class BubbleOverlayView(
             canvas.drawCircle(cx, cy, radius, ringPaint)
 
             if (unreadCount > 0) {
-                val dotR = (radius * 0.22f).coerceIn(4f * density, 6.5f * density)
-                // 圓點放在「露出螢幕內」的那一側（靠右邊時靠左，靠左邊時靠右）
-                val dotCx = if (dockRight) {
-                    (cx - radius + dotR + 2f * density).coerceAtLeast(dotR + 2f * density)
+                // 貼邊時未讀數字：
+                // 1) 放在大頭貼「圓形邊緣線上」，一半在圓外、一半在圓內，不遮擋頭像；
+                // 2) 位置依貼邊方向調整：靠右貼邊 → 左上；靠左貼邊 → 右上。
+                val badgeR = (radius * 0.32f).coerceIn(8f * density, 14f * density)
+                // 徽章中心落在圓形邊緣線上（距離圓心 = radius）
+                val badgeCx = if (dockRight) {
+                    cx - radius * 0.7071f
                 } else {
-                    (cx + radius - dotR - 2f * density).coerceAtMost(width - dotR - 2f * density)
+                    cx + radius * 0.7071f
                 }
-                val dotCy = (cy - radius + dotR + 2f * density).coerceAtLeast(dotR + 2f * density)
-                canvas.drawCircle(dotCx, dotCy, dotR + 1.4f * density, dotBorderPaint)
-                canvas.drawCircle(dotCx, dotCy, dotR, badgePaint)
+                val badgeCy = cy - radius * 0.7071f
+                canvas.drawCircle(badgeCx, badgeCy, badgeR + 1.6f * density, dotBorderPaint)
+                canvas.drawCircle(badgeCx, badgeCy, badgeR, badgePaint)
+                val label = if (unreadCount > 99) "99" else unreadCount.toString()
+                badgeTextPaint.textSize = (badgeR * 1.05f).coerceAtLeast(8f * density)
+                val textY = badgeCy - (badgeTextPaint.descent() + badgeTextPaint.ascent()) / 2f
+                canvas.drawText(label, badgeCx, textY, badgeTextPaint)
             }
         }
     }

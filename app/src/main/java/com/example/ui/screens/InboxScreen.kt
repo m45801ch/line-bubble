@@ -641,38 +641,12 @@ private fun ConversationLineRow(
                         } else {
                             MaterialTheme.colorScheme.onSurface
                         },
-                        maxLines = 2,
+                        // 「群組」標籤已移到右側時間上方，名稱可用寬度變大，
+                        // 因此限制單行即可完整顯示，不會被迫斷成兩行。
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (conversation.isGroupChat) {
-                        Surface(
-                            color = brand.listGroupBadgeContainer,
-                            contentColor = brand.listGroupTitle,
-                            shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier
-                                .border(0.8.dp, brand.groupBorder, RoundedCornerShape(6.dp))
-                                .testTag("group_badge_$cardIndex"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Groups,
-                                    contentDescription = "群組",
-                                    tint = brand.groupAccent,
-                                    modifier = Modifier.size(12.dp),
-                                )
-                                Text(
-                                    text = "群組",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                        }
-                    }
                     if (!conversation.enhancedNotificationEnabled) {
                         Icon(
                             imageVector = Icons.Rounded.NotificationsOff,
@@ -711,11 +685,42 @@ private fun ConversationLineRow(
 
             Spacer(modifier = Modifier.width(10.dp))
 
-            // Right: Timestamp (top) + Unread Count Badge & Total Count (bottom)
+            // Right: Group badge (top, group only) + Timestamp + Unread Count Badge & Total Count
             Column(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
+                // 「群組」標籤放在時間上方並靠右對齊，
+                // 讓左側的群組名稱能使用更多寬度而不被截斷成兩行。
+                if (conversation.isGroupChat) {
+                    Surface(
+                        color = brand.listGroupBadgeContainer,
+                        contentColor = brand.listGroupTitle,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .border(0.8.dp, brand.groupBorder, RoundedCornerShape(6.dp))
+                            .testTag("group_badge_$cardIndex"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Groups,
+                                contentDescription = "群組",
+                                tint = brand.groupAccent,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = "群組",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+
                 Text(
                     text = formatLineChatTimestamp(conversation.latestTimestamp),
                     style = MonoTimestampStyle,
@@ -724,6 +729,7 @@ private fun ConversationLineRow(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                    modifier = Modifier.testTag("timestamp_$cardIndex"),
                 )
 
                 Row(

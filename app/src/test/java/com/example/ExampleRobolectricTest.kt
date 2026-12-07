@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -23,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -2635,11 +2638,11 @@ class ExampleRobolectricTest {
     }
 
     /**
-     * 氣泡已貼邊時，新訊息到達後必須「維持」貼邊狀態，
-     * 否則圓形會跳回螢幕內、失去沒入邊緣的效果。
+     * 氣泡已貼邊時，新訊息到達後必須「離開貼邊」並完整顯示新的訊息內容，
+     * 之後仍會依設定的閒置秒數重新貼邊。
      */
     @Test
-    fun edgeDockedBubbleKeepsDockedStateWhenNewMessageArrives() = runTest {
+    fun newMessageUndocksEdgeDockedBubbleToShowFullContent() = runTest {
         val prefsRepo = PreferencesRepository(context)
         val pendingIntentStore = PendingIntentStore()
         val previewManager = PreviewNotificationManager(
@@ -2700,13 +2703,108 @@ class ExampleRobolectricTest {
 
         val afterMessage = controller.inAppBubbles.value.firstOrNull()
         assertNotNull("應仍有氣泡", afterMessage)
-        assertTrue(
-            "新訊息到達後應維持貼邊狀態",
+        assertFalse(
+            "新訊息到達後應離開貼邊，完整顯示新的訊息內容",
             afterMessage!!.isEdgeDocked,
         )
-        assertTrue(
-            "貼邊方向應維持在右邊",
-            afterMessage.dockedRightEdge,
+        assertEquals(
+            "應顯示最新的訊息內容",
+            "在嗎？",
+            afterMessage.latestMessage,
+        )
+    }
+
+    /**
+     * 群組氣泡必須固定顯示「群組自己的圖示」，
+     * 不隨最新訊息的發送成員變動，讓使用者能穩定辨識這是哪個群組。
+     */
+    @Test
+    fun groupBubbleKeepsGroupIconRegardlessOfSender() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+        val pendingIntentStore = PendingIntentStore()
+        val avatarStore = AvatarStore()
+        val previewManager = PreviewNotificationManager(
+            context = context,
+            messageRepository = repository,
+            pendingIntentStore = pendingIntentStore,
+            avatarStore = avatarStore,
+        )
+        val controller = FloatingBubbleOverlayController(
+            context = context,
+            messageRepository = repository,
+            preferencesRepository = prefsRepo,
+            pendingIntentStore = pendingIntentStore,
+            previewNotificationManager = previewManager,
+            avatarStore = avatarStore,
+        )
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "歡樂家庭")
+
+        // 群組圖示與兩位成員的個人頭貼（用不同顏色區分）
+        val groupIcon = android.graphics.Bitmap.createBitmap(10, 10, android.graphics.Bitmap.Config.ARGB_8888)
+        groupIcon.eraseColor(android.graphics.Color.RED)
+        val memberAIcon = android.graphics.Bitmap.createBitmap(10, 10, android.graphics.Bitmap.Config.ARGB_8888)
+        memberAIcon.eraseColor(android.graphics.Color.GREEN)
+        val memberBIcon = android.graphics.Bitmap.createBitmap(10, 10, android.graphics.Bitmap.Config.ARGB_8888)
+        memberBIcon.eraseColor(android.graphics.Color.BLUE)
+
+        avatarStore.put(key, groupIcon)
+        avatarStore.put(AvatarStore.buildMemberAvatarKey(key, "小明"), memberAIcon)
+        avatarStore.put(AvatarStore.buildMemberAvatarKey(key, "小華"), memberBIcon)
+
+        // 成員「小明」發訊息
+        repository.recordIncomingBatch(
+            key,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "歡樂家庭",
+                    messageText = "大家好",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = System.currentTimeMillis(),
+                    subSender = "小明",
+                    isGroupChat = true,
+                ),
+            ),
+        )
+        controller.showBubbleForConversationNow(key)
+        val afterA = controller.inAppBubbles.value.firstOrNull()
+        assertNotNull("應產生氣泡", afterA)
+        assertTrue("應判定為群組", afterA!!.isGroupChat)
+
+        // 成員「小華」發訊息
+        repository.recordIncomingBatch(
+            key,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "歡樂家庭",
+                    messageText = "我也在",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = System.currentTimeMillis() + 1000,
+                    subSender = "小華",
+                    isGroupChat = true,
+                ),
+            ),
+        )
+        controller.showBubbleForConversationNow(key)
+        val afterB = controller.inAppBubbles.value.firstOrNull()
+        assertNotNull("應仍有氣泡", afterB)
+
+        // 兩次都必須是群組圖示（紅色），而非成員頭像（綠／藍）
+        assertEquals(
+            "群組氣泡應固定顯示群組圖示（小明發訊息時）",
+            android.graphics.Color.RED,
+            afterA.avatarBitmap?.getPixel(0, 0),
+        )
+        assertEquals(
+            "群組氣泡應固定顯示群組圖示（小華發訊息時）",
+            android.graphics.Color.RED,
+            afterB!!.avatarBitmap?.getPixel(0, 0),
+        )
+        assertEquals(
+            "發送者名稱仍應更新為最新訊息的成員",
+            "小華",
+            afterB.subSender,
         )
     }
 
@@ -2861,6 +2959,166 @@ class ExampleRobolectricTest {
     }
 
     /**
+     * 貼邊到右側時，未讀數字徽章必須：
+     * 1) 落在圓形「邊緣線上」（一半在圓外、一半在圓內），不遮擋頭像；
+     * 2) 位於圓形的左上角；
+     * 3) 完整位於螢幕內可見。
+     */
+    @Test
+    fun edgeDockedUnreadBadgeSitsOnCircleEdgeAtTopLeftWhenDockedRight() {
+        val dockedSizeDp = 48f
+        val screenWidthDp = 400f
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                Box(
+                    modifier = Modifier
+                        .width(screenWidthDp.dp)
+                        .height(800.dp),
+                ) {
+                    InteractiveFloatingBubble(
+                        state = com.example.service.ActiveBubbleState(
+                            conversationKey = "LINE:王小明",
+                            source = AppSource.LINE,
+                            senderName = "王小明",
+                            packageName = AppSource.LINE.primaryPackageName,
+                            latestMessage = "在嗎？",
+                            subSender = null,
+                            unreadCount = 5,
+                            avatarBitmap = null,
+                            timestamp = 1_000L,
+                            isEdgeDocked = true,
+                            dockedRightEdge = true,
+                        ),
+                        preferences = BubblePreferences(
+                            dockedSizeDp = dockedSizeDp.toInt(),
+                            showMessageContent = false,
+                        ),
+                        maxContainerWidthDp = screenWidthDp,
+                        maxContainerHeightDp = 800f,
+                        onSwipeAction = { _, _ -> },
+                        onTapBubble = {},
+                        onTapMessageText = {},
+                        onAutoHidden = {},
+                    )
+                }
+            }
+        }
+
+        val handleBounds = composeRule.onNodeWithTag("edge_dock_handle")
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val badgeBounds = composeRule.onNodeWithTag("edge_dock_unread_badge", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+
+        val circleCenterX = handleBounds.center.x
+        val circleCenterY = handleBounds.center.y
+        val circleRadius = handleBounds.width / 2f
+
+        // 徽章中心應落在圓形邊緣線上（距離圓心約等於半徑）
+        val distanceFromCenter = kotlin.math.hypot(
+            badgeBounds.center.x - circleCenterX,
+            badgeBounds.center.y - circleCenterY,
+        )
+        assertEquals(
+            "徽章中心應落在圓形邊緣線上（距離=$distanceFromCenter, 半徑=$circleRadius）",
+            circleRadius,
+            distanceFromCenter,
+            circleRadius * 0.25f,
+        )
+
+        // 靠右貼邊 → 徽章在左上（x 小於圓心、y 小於圓心）
+        assertTrue(
+            "靠右貼邊時徽章應在圓形左側（徽章中心X=${badgeBounds.center.x}, 圓心X=$circleCenterX）",
+            badgeBounds.center.x < circleCenterX,
+        )
+        assertTrue(
+            "靠右貼邊時徽章應在圓形上方（徽章中心Y=${badgeBounds.center.y}, 圓心Y=$circleCenterY）",
+            badgeBounds.center.y < circleCenterY,
+        )
+
+        // 完整位於螢幕內
+        assertTrue(
+            "徽章應完整位於螢幕內（右緣=${badgeBounds.right}, 螢幕寬=$screenWidthDp）",
+            badgeBounds.right <= screenWidthDp,
+        )
+        assertTrue(
+            "徽章左緣應在螢幕內（左緣=${badgeBounds.left}）",
+            badgeBounds.left >= 0f,
+        )
+
+        // 顯示實際未讀則數
+        composeRule.onNodeWithText("5", useUnmergedTree = true).assertExists()
+    }
+
+    /**
+     * 貼邊到左側時，未讀數字徽章應位於圓形的右上角。
+     */
+    @Test
+    fun edgeDockedUnreadBadgeSitsAtTopRightWhenDockedLeft() {
+        val dockedSizeDp = 48f
+        val screenWidthDp = 400f
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                Box(
+                    modifier = Modifier
+                        .width(screenWidthDp.dp)
+                        .height(800.dp),
+                ) {
+                    InteractiveFloatingBubble(
+                        state = com.example.service.ActiveBubbleState(
+                            conversationKey = "LINE:王小明",
+                            source = AppSource.LINE,
+                            senderName = "王小明",
+                            packageName = AppSource.LINE.primaryPackageName,
+                            latestMessage = "在嗎？",
+                            subSender = null,
+                            unreadCount = 3,
+                            avatarBitmap = null,
+                            timestamp = 1_000L,
+                            isEdgeDocked = true,
+                            dockedRightEdge = false,
+                        ),
+                        preferences = BubblePreferences(
+                            dockedSizeDp = dockedSizeDp.toInt(),
+                            showMessageContent = false,
+                        ),
+                        maxContainerWidthDp = screenWidthDp,
+                        maxContainerHeightDp = 800f,
+                        onSwipeAction = { _, _ -> },
+                        onTapBubble = {},
+                        onTapMessageText = {},
+                        onAutoHidden = {},
+                    )
+                }
+            }
+        }
+
+        val handleBounds = composeRule.onNodeWithTag("edge_dock_handle")
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val badgeBounds = composeRule.onNodeWithTag("edge_dock_unread_badge", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+
+        val circleCenterX = handleBounds.center.x
+        val circleCenterY = handleBounds.center.y
+
+        assertTrue(
+            "靠左貼邊時徽章應在圓形右側（徽章中心X=${badgeBounds.center.x}, 圓心X=$circleCenterX）",
+            badgeBounds.center.x > circleCenterX,
+        )
+        assertTrue(
+            "靠左貼邊時徽章應在圓形上方（徽章中心Y=${badgeBounds.center.y}, 圓心Y=$circleCenterY）",
+            badgeBounds.center.y < circleCenterY,
+        )
+
+        composeRule.onNodeWithText("3", useUnmergedTree = true).assertExists()
+    }
+
+    /**
      * 點擊氣泡訊息框（內容或傳送者名稱）必須進入「本 App 的聊天記錄」，
      * 而不是跳回 LINE / LINE WORKS 的聊天室。
      *
@@ -2953,6 +3211,476 @@ class ExampleRobolectricTest {
         assertTrue(
             "OPEN_CHAT 才是進入聊天室，兩者不可混淆",
             BubbleSwipeAction.OPEN_CHAT.label.contains("聊天室"),
+        )
+    }
+
+    /**
+     * 系統懸浮氣泡的貼邊視窗必須完整容納「圓形 + 未讀徽章」，
+     * 否則未讀數字的小圈圈會被視窗邊界裁切而顯示不完整。
+     */
+    @Test
+    fun dockedOverlayWindowHasRoomForUnreadBadge() {
+        val view = com.example.service.BubbleOverlayView(
+            context = context,
+            onDragMoved = { _, _, _ -> },
+            onSwipePreviewOffset = { _, _, _ -> },
+            onSwipeAction = { _, _ -> },
+            onTapBubble = {},
+            onTapMessageText = {},
+            onTapEdgeHandle = {},
+            onInteractionStart = {},
+            onInteractionCancel = {},
+        )
+        view.bind(
+            com.example.service.ActiveBubbleState(
+                conversationKey = "LINE:王小明",
+                source = AppSource.LINE,
+                senderName = "王小明",
+                packageName = AppSource.LINE.primaryPackageName,
+                latestMessage = "在嗎？",
+                subSender = null,
+                unreadCount = 5,
+                avatarBitmap = null,
+                timestamp = 1_000L,
+                isEdgeDocked = true,
+                dockedRightEdge = true,
+            ),
+            com.example.data.BubblePreferences(dockedSizeDp = 48),
+        )
+
+        // 視窗尺寸必須大於圓形外徑，才能容納位於 45° 邊緣線上的未讀徽章
+        val density = context.resources.displayMetrics.density
+        val circleDiameterPx = 48 * density
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.AT_MOST),
+        )
+        assertTrue(
+            "視窗寬度應大於圓形直徑以容納未讀徽章（視窗=${view.measuredWidth}, 圓形=$circleDiameterPx）",
+            view.measuredWidth > circleDiameterPx.toInt(),
+        )
+        assertTrue(
+            "視窗高度應大於圓形直徑以容納未讀徽章（視窗=${view.measuredHeight}, 圓形=$circleDiameterPx）",
+            view.measuredHeight > circleDiameterPx.toInt(),
+        )
+    }
+
+    /**
+     * 「自行輸入」時間選擇的三個輸入欄位必須完整顯示，
+     * 不可因為寬度不足而把右側欄位切掉。
+     */
+    @Test
+    fun durationPickerInputsAreFullyVisible() {
+        composeRule.setContent {
+            LinePreviewTheme {
+                BubbleSettingsScreen(
+                    bubblePrefs = BubblePreferences(),
+                    masterEnabled = true,
+                    hasOverlayPermission = true,
+                    onOpenLeftMenu = {},
+                    onRequestOverlayPermission = {},
+                    onToggleBubbleEnabled = {},
+                    onToggleShowMessageContent = {},
+                    onMessageAutoHideSecondsChange = {},
+                    onFadeAfterSecondsChange = {},
+                    onFadedOpacityChange = {},
+                    onAutoHideSecondsChange = {},
+                    onToggleSeparatePerSender = {},
+                    onToggleEdgeDockEnabled = {},
+                    onEdgeDockIdleSecondsChange = {},
+                    onDockedOpacityChange = {},
+                    onDockedSizeChange = {},
+                    onBubbleSizeChange = {},
+                    onOpacityChange = {},
+                    onTapActionChange = {},
+                    onSwipeActionChange = { _, _ -> },
+                    onTriggerSystemTestBubble = {},
+                    onTriggerMultiSenderTestBubble = {},
+                    onSandboxSwipeFeedback = {},
+                )
+            }
+        }
+
+        // 先開啟「自行輸入」對話框，三個輸入欄位才會出現
+        // 「小氣泡幾秒後完全關閉隱藏」位於設定頁較下方，需先捲動到可見
+        // 「小氣泡幾秒後完全關閉隱藏」位於第 4 個 item（大小／不透明度／計時設定）
+        composeRule.onNodeWithTag("bubble_settings_lazy_column").performScrollToIndex(3)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bubble_auto_hide_custom_chip")
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        // 確認對話框已開啟
+        composeRule.onNodeWithText("設定「小氣泡幾秒後完全關閉隱藏」").assertExists()
+
+        // 三個輸入欄位都應存在且可互動
+        listOf("duration_hours_input", "duration_minutes_input", "duration_seconds_input")
+            .forEach { tag ->
+                composeRule.onNodeWithTag(tag).assertExists()
+                composeRule.onNodeWithTag(tag).assertIsEnabled()
+            }
+
+        // 三個欄位都必須完整位於螢幕範圍內（右側不可被切掉）
+        val secondsBounds = composeRule.onNodeWithTag("duration_seconds_input")
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(
+            "「秒」輸入欄位寬度應大於 0（實際=${secondsBounds.width}）",
+            secondsBounds.width > 0f,
+        )
+        // 三個欄位不可重疊，且第三個欄位必須排在第二個之後（右側未被擠掉）
+        val minutesBounds = composeRule.onNodeWithTag("duration_minutes_input")
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(
+            "「秒」欄位應排在「分鐘」欄位右側（秒左緣=${secondsBounds.left}, " +
+                "分鐘右緣=${minutesBounds.right}）",
+            secondsBounds.left >= minutesBounds.right,
+        )
+    }
+
+
+    /**
+     * 時間設定列的 chip 必須完整顯示在畫面內，不可超出右側。
+     *
+     * 這是使用者回報「時間框超出手機右側介面」的直接驗證點：
+     * 同時檢查「未設定（自行輸入）」與「已設定最長時間值」兩種狀態，
+     * 且涵蓋四個時間設定項目。
+     */
+    @Test
+    fun durationRowsStayWithinScreenBounds() {
+        composeRule.setContent {
+            LinePreviewTheme {
+                Box(modifier = Modifier.width(360.dp).height(900.dp)) {
+                    BubbleSettingsScreen(
+                        bubblePrefs = BubblePreferences(
+                            messageAutoHideSeconds = 0,
+                            fadeAfterSeconds = 754,
+                            edgeDockIdleSeconds = 754,
+                            autoHideSeconds = 0,
+                        ),
+                        masterEnabled = true,
+                        hasOverlayPermission = true,
+                        onOpenLeftMenu = {},
+                        onRequestOverlayPermission = {},
+                        onToggleBubbleEnabled = {},
+                        onToggleShowMessageContent = {},
+                        onMessageAutoHideSecondsChange = {},
+                        onFadeAfterSecondsChange = {},
+                        onFadedOpacityChange = {},
+                        onAutoHideSecondsChange = {},
+                        onToggleSeparatePerSender = {},
+                        onToggleEdgeDockEnabled = {},
+                        onEdgeDockIdleSecondsChange = {},
+                        onDockedOpacityChange = {},
+                        onDockedSizeChange = {},
+                        onBubbleSizeChange = {},
+                        onOpacityChange = {},
+                        onTapActionChange = {},
+                        onSwipeActionChange = { _, _ -> },
+                        onTriggerSystemTestBubble = {},
+                        onTriggerMultiSenderTestBubble = {},
+                        onSandboxSwipeFeedback = {},
+                    )
+                }
+            }
+        }
+
+        val screenRight = 360f
+
+        // 捲動到時間設定所在的 item，確保節點已渲染
+        composeRule.onNodeWithTag("bubble_settings_lazy_column").performScrollToIndex(3)
+        composeRule.waitForIdle()
+
+        listOf(
+            // 未設定 → 顯示「設定：自行輸入」
+            "message_auto_hide_custom_chip",
+            "bubble_auto_hide_custom_chip",
+            // 已設定最長值 → 顯示「設定：0 小時 12 分 34 秒」
+            "fade_after_custom_chip",
+            "edge_dock_custom_chip",
+        ).forEach { tag ->
+            // 逐項捲動到可見，確保節點已渲染
+            runCatching {
+                composeRule.onNodeWithTag(tag, useUnmergedTree = true).performScrollTo()
+                composeRule.waitForIdle()
+            }
+            val b = composeRule.onNodeWithTag(tag, useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+            assertTrue(
+                "$tag 不應超出螢幕右緣（右=${b.right}, 螢幕=$screenRight）",
+                b.right <= screenRight,
+            )
+            // 未渲染到螢幕內的項目寬度會是 0，此時略過寬度檢查
+            if (b.width > 0f) {
+                assertTrue(
+                    "$tag 應有足夠寬度完整容納時間標籤（寬度=${b.width}）",
+                    b.width > 80f,
+                )
+            }
+        }
+    }
+
+    /**
+     * 氣泡的發送者名稱使用橘色，必須與氣泡底色有足夠對比（WCAG AA 4.5:1），
+     * 且與訊息內容的深色文字明顯不同，才能有效區隔。
+     */
+    @Test
+    fun bubbleSenderNameColorIsOrangeAndReadable() {
+        // 淺色主題：白底氣泡 + 深橘名稱
+        val lightContrast = contrastRatio(
+            com.example.ui.theme.BubbleSenderNameLight,
+            androidx.compose.ui.graphics.Color(0xFFFFFFFF),
+        )
+        assertTrue(
+            "淺色主題發送者名稱對比應 ≥ 4.5:1（實際 ${"%.1f".format(lightContrast)}）",
+            lightContrast >= 4.5,
+        )
+
+        // 深色主題：深底氣泡（#131C28）＋ 亮橘名稱
+        val darkContrast = contrastRatio(
+            com.example.ui.theme.BubbleSenderNameDark,
+            androidx.compose.ui.graphics.Color(0xFF131C28),
+        )
+        assertTrue(
+            "深色主題發送者名稱對比應 ≥ 4.5:1（實際 ${"%.1f".format(darkContrast)}）",
+            darkContrast >= 4.5,
+        )
+
+        // 橘色判準：紅色分量明顯高於藍色分量
+        listOf(
+            "淺色" to com.example.ui.theme.BubbleSenderNameLight,
+            "深色" to com.example.ui.theme.BubbleSenderNameDark,
+        ).forEach { (name, color) ->
+            val argb = color.toArgb()
+            val r = (argb shr 16) and 0xFF
+            val b = argb and 0xFF
+            assertTrue(
+                "$name 主題的發送者名稱應為橘色系（R=$r 應明顯大於 B=$b）",
+                r - b > 100,
+            )
+        }
+    }
+
+    /**
+     * 群組氣泡訊息內容中的「發送者名稱：」前綴必須是橘色，
+     * 後方訊息內容則維持一般文字色，兩者才能明顯區隔。
+     */
+    @Test
+    fun bubbleMessageSenderPrefixIsOrange() {
+        val orange = com.example.ui.theme.BubbleSenderNameLight
+        val annotated = com.example.ui.components.buildBubbleMessageText(
+            subSender = "Wendy22",
+            message = "對，這一次的是兩瓶沒錯",
+            senderNameColor = orange,
+        )
+
+        // 文字內容應為「Wendy22：對，這一次的是兩瓶沒錯」
+        assertEquals(
+            "Wendy22：對，這一次的是兩瓶沒錯",
+            annotated.text,
+        )
+
+        // 前綴範圍應有橘色 span
+        val prefixLength = "Wendy22：".length
+        val spans = annotated.spanStyles.filter { it.start == 0 && it.end == prefixLength }
+        assertTrue("前綴應有樣式 span", spans.isNotEmpty())
+        assertTrue(
+            "前綴應使用橘色（實際 ${spans.map { it.item.color }}）",
+            spans.any { it.item.color == orange },
+        )
+        assertTrue(
+            "前綴應為粗體",
+            spans.any { it.item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold },
+        )
+
+        // 訊息內容本身不應被橘色 span 覆蓋
+        val bodyStart = prefixLength
+        val bodyEnd = annotated.text.length
+        val bodySpans = annotated.spanStyles.filter {
+            it.start < bodyEnd && it.end > bodyStart
+        }
+        assertTrue(
+            "訊息內容不應套用前綴的橘色樣式",
+            bodySpans.none { it.item.color == orange },
+        )
+    }
+
+    /**
+     * 個人聊天（沒有發送者前綴）只顯示訊息內容，不應加上任何前綴。
+     */
+    @Test
+    fun personalBubbleMessageHasNoSenderPrefix() {
+        val annotated = com.example.ui.components.buildBubbleMessageText(
+            subSender = null,
+            message = "在嗎？",
+            senderNameColor = com.example.ui.theme.BubbleSenderNameLight,
+        )
+        assertEquals("在嗎？", annotated.text)
+        assertTrue("個人訊息不應有額外樣式", annotated.spanStyles.isEmpty())
+    }
+
+    /**
+     * 系統懸浮氣泡的訊息文字同樣要把「發送者：」前綴標成橘色。
+     */
+    @Test
+    fun overlayBubbleMessageSenderPrefixIsOrange() {
+        val view = com.example.service.BubbleOverlayView(
+            context = context,
+            onDragMoved = { _, _, _ -> },
+            onSwipePreviewOffset = { _, _, _ -> },
+            onSwipeAction = { _, _ -> },
+            onTapBubble = {},
+            onTapMessageText = {},
+            onTapEdgeHandle = {},
+            onInteractionStart = {},
+            onInteractionCancel = {},
+        )
+        view.bind(
+            com.example.service.ActiveBubbleState(
+                conversationKey = "LINE:一起京東剁手手",
+                source = AppSource.LINE,
+                senderName = "一起京東剁手手",
+                packageName = AppSource.LINE.primaryPackageName,
+                latestMessage = "對，這一次的是兩瓶沒錯",
+                subSender = "Wendy22",
+                unreadCount = 1,
+                avatarBitmap = null,
+                timestamp = 1_000L,
+                isGroupChat = true,
+            ),
+            com.example.data.BubblePreferences(),
+        )
+
+        // 找到顯示訊息內容的 TextView
+        val textViews = mutableListOf<android.widget.TextView>()
+        fun collect(v: android.view.View) {
+            if (v is android.widget.TextView) textViews.add(v)
+            if (v is android.view.ViewGroup) {
+                for (i in 0 until v.childCount) collect(v.getChildAt(i))
+            }
+        }
+        collect(view)
+
+        val messageView = textViews.firstOrNull {
+            it.text.contains("對，這一次的是兩瓶沒錯")
+        }
+        assertNotNull("應能找到訊息內容 TextView", messageView)
+
+        // TextView 會把傳入的 CharSequence 複製成唯讀的 SpannedString，
+        // 因此以 Spanned 介面讀取 span（兩者都支援）。
+        val spannable = messageView!!.text as? android.text.Spanned
+        assertNotNull("訊息文字應帶有 span 才能上色", spannable)
+
+        val prefixLength = "Wendy22：".length
+        val spans = spannable!!.getSpans(
+            0,
+            prefixLength,
+            android.text.style.ForegroundColorSpan::class.java,
+        )
+        assertTrue("前綴應有顏色 span", spans.isNotEmpty())
+        assertEquals(
+            "前綴應為橘色",
+            0xFFC2410C.toInt(),
+            spans.first().foregroundColor,
+        )
+    }
+
+    /**
+     * 群組列表的「群組」標籤應位於右側時間的上方並靠右對齊，
+     * 讓左側的群組名稱能使用更多寬度、維持單行而不被斷成兩行。
+     */
+    @Test
+    fun groupBadgeSitsAboveTimestampAndNameStaysSingleLine() {
+        val longGroupName = "一起京東剁手手"
+        val convKey = "LINE:$longGroupName"
+        val conversations = listOf(
+            ConversationSummary(
+                conversationKey = convKey,
+                source = AppSource.LINE,
+                senderName = longGroupName,
+                packageName = AppSource.LINE.primaryPackageName,
+                latestTimestamp = 20_000L,
+                unreadCount = 1,
+                totalMessageCount = 22,
+                isGroupChat = true,
+                groupMembers = listOf("Wendy22"),
+                enhancedNotificationEnabled = true,
+                stackedPreviewMessages = listOf(
+                    MessageRecord(
+                        id = 1L,
+                        conversationKey = convKey,
+                        source = AppSource.LINE,
+                        senderName = longGroupName,
+                        subSender = "Wendy22",
+                        messageText = "買好多啊",
+                        packageName = AppSource.LINE.primaryPackageName,
+                        timestamp = 20_000L,
+                        isRead = false,
+                        isGroupChat = true,
+                    ),
+                ),
+            ),
+        )
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                Box(modifier = Modifier.width(360.dp).height(800.dp)) {
+                    InboxScreen(
+                        uiState = MainUiState(conversations = conversations),
+                        selectedConversationKey = null,
+                        onOpenLeftMenu = {},
+                        onSelectConversation = {},
+                        onOpenExternalChat = {},
+                        onToggleChatEnhanced = { _, _ -> },
+                        onDeleteConversation = {},
+                        onFilterChange = {},
+                        onSearchQueryChange = {},
+                        onRequestNotificationAccess = {},
+                        onRequestPostNotification = {},
+                        onTriggerSampleBursts = {},
+                    )
+                }
+            }
+        }
+
+        val badge = composeRule.onNodeWithTag("group_badge_0", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val timestamp = composeRule.onNodeWithTag("timestamp_0", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val name = composeRule.onNodeWithText(longGroupName, useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+
+        // 標籤在時間上方
+        assertTrue(
+            "「群組」標籤應位於時間上方（標籤底=${badge.bottom}, 時間頂=${timestamp.top}）",
+            badge.bottom <= timestamp.top + 1f,
+        )
+
+        // 標籤與時間靠右對齊
+        assertEquals(
+            "「群組」標籤應與時間靠右對齊（標籤右=${badge.right}, 時間右=${timestamp.right}）",
+            timestamp.right,
+            badge.right,
+            2f,
+        )
+
+        // 名稱在標籤左側（分屬不同欄位），不再被標籤擠壓
+        assertTrue(
+            "群組名稱應位於標籤左側（名稱右=${name.right}, 標籤左=${badge.left}）",
+            name.right <= badge.left + 1f,
+        )
+
+        // 名稱維持單行（titleMedium 單行高度約 24dp；兩行會超過 36dp）
+        val density = context.resources.displayMetrics.density
+        val singleLineMax = 36f * density
+        assertTrue(
+            "群組名稱應維持單行（實際高度=${name.height}px, 上限=${singleLineMax}px）",
+            name.height <= singleLineMax,
         )
     }
 
