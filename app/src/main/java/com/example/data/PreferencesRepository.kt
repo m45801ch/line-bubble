@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -175,6 +176,8 @@ class PreferencesRepository(private val context: Context) {
         val BUBBLE_SWIPE_RIGHT = stringPreferencesKey("bubble_swipe_right")
         val BUBBLE_LAST_POS_X_DP = floatPreferencesKey("bubble_last_pos_x_dp")
         val BUBBLE_LAST_POS_Y_DP = floatPreferencesKey("bubble_last_pos_y_dp")
+        val BUBBLE_HIDE_IN_LANDSCAPE = booleanPreferencesKey("bubble_hide_in_landscape")
+        val BUBBLE_EXCLUDED_PACKAGES = stringSetPreferencesKey("bubble_excluded_packages")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.settingsDataStore.data.map { prefs ->
@@ -262,6 +265,8 @@ class PreferencesRepository(private val context: Context) {
                 swipeRightAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_SWIPE_RIGHT], BubbleSwipeAction.MARK_READ_AND_DISMISS),
                 lastPositionXDp = prefs[Keys.BUBBLE_LAST_POS_X_DP],
                 lastPositionYDp = prefs[Keys.BUBBLE_LAST_POS_Y_DP],
+                hideInLandscape = prefs[Keys.BUBBLE_HIDE_IN_LANDSCAPE] ?: true,
+                excludedPackages = prefs[Keys.BUBBLE_EXCLUDED_PACKAGES] ?: emptySet(),
             ),
         )
     }
@@ -462,5 +467,16 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.BUBBLE_LAST_POS_X_DP] = xDp.coerceAtLeast(0f)
             prefs[Keys.BUBBLE_LAST_POS_Y_DP] = yDp.coerceAtLeast(0f)
         }
+    }
+
+    /** 設定「橫屏時是否不顯示氣泡」。 */
+    suspend fun setBubbleHideInLandscape(hide: Boolean) {
+        context.settingsDataStore.edit { it[Keys.BUBBLE_HIDE_IN_LANDSCAPE] = hide }
+    }
+
+    /** 設定不顯示氣泡的來源 App 套件集合。 */
+    suspend fun setBubbleExcludedPackages(packages: Set<String>) {
+        val cleaned = packages.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        context.settingsDataStore.edit { it[Keys.BUBBLE_EXCLUDED_PACKAGES] = cleaned }
     }
 }

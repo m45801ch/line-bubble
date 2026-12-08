@@ -179,45 +179,51 @@ fun LinePreviewRoot(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
-    // 首次安裝的權限導覽：未完成且尚未略過時顯示
+    // 首次安裝的權限導覽
+    //
+    // 顯示條件只有一個：偏好設定中的 onboardingCompleted == false。
+    // 一旦完成（按「我知道了／完成／略過」或走完全部步驟）就永久不再顯示。
+    //
+    // onboardingActive 代表「本次啟動是否要顯示導覽」，只用來控制生命週期，
+    // 不參與「是否已完成」的判斷，避免把「已完成的導覽」重新啟動。
+    var onboardingActive by remember { mutableStateOf(false) }
     var onboardingStep by remember { mutableStateOf<OnboardingStep?>(null) }
-    var onboardingStarted by remember { mutableStateOf(false) }
-    // 使用者按「完成／略過／我知道了」後，必須徹底停止導覽的狀態重算，
-    // 否則 onboardingStep 被清成 null 時，下面的 LaunchedEffect 會依「是否看過」重新推導，
-    // 把步驟又設回前面的階段，形成無限循環（看起來像按鈕沒反應）。
-    var onboardingDismissed by remember { mutableStateOf(false) }
+    var onboardingInitialized by remember { mutableStateOf(false) }
 
     // 必須等偏好設定載入完成（isLoading == false）才能判斷是否顯示導覽。
-    // 否則 uiState 仍是 initialValue（preferences.onboardingCompleted 預設為 false），
+    // 否則 uiState 仍是 initialValue（onboardingCompleted 預設為 false），
     // 會誤判成「未完成」而反覆跳出導覽。
-    LaunchedEffect(uiState.isLoading, uiState.preferences.onboardingCompleted) {
-        if (uiState.isLoading || onboardingDismissed) return@LaunchedEffect
-        if (!onboardingStarted && !uiState.preferences.onboardingCompleted) {
-            onboardingStarted = true
+    LaunchedEffect(uiState.isLoading) {
+        if (uiState.isLoading || onboardingInitialized) return@LaunchedEffect
+        onboardingInitialized = true
+        if (!uiState.preferences.onboardingCompleted) {
+            onboardingActive = true
             onboardingStep = OnboardingStep.NOTIFICATION_ACCESS
         }
     }
 
-    // 使用者只要看過任一步驟（或按「完成」／「略過」），就記住不再顯示導覽。
-    // 若等到最後一步才記錄，使用者中途離開 App 後下次啟動會重新看到導覽。
-    // 這項記錄直接放在下面的步驟計算 effect 內，避免另設以 onboardingStep
-    // 為 key 的 effect（會自我觸發形成無限迴圈，畫面不停閃爍）。
+    /** 結束導覽並永久記錄，之後不再顯示。 */
+    fun dismissOnboarding() {
+        onboardingActive = false
+        onboardingStep = null
+        viewModel.completeOnboarding()
+    }
 
     // 導覽一律跳到「第一個尚未完成的步驟」。
     //
-    // 關鍵：這個 effect 的 key **不可**包含 onboardingStep，因為 effect 內部會設定
-    // onboardingStep，會造成自我觸發的無限迴圈（畫面不停閃爍）。
-    // 因此改以「目前步驟」記在 rememberUpdatedState 中讀取，
-    // key 只放真正會影響判斷的外部狀態（權限授予狀態）。
+    // 關鍵一：這個 effect 只在 onboardingActive 時執行，
+    //         已完成的導覽不會被重新啟動（這是「重新進入 App 又跳出第 5 步」的根因）。
+    // 關鍵二：key 不可包含 onboardingStep，因為 effect 內部會設定它，
+    //         會造成自我觸發的無限迴圈（畫面不停閃爍）。
+    //         因此改以 rememberUpdatedState 讀取目前步驟。
     val currentStepState = rememberUpdatedState(onboardingStep)
     LaunchedEffect(
-        uiState.isLoading,
-        onboardingDismissed,
+        onboardingActive,
         uiState.permissionStatus.notificationListenerGranted,
         uiState.permissionStatus.postNotificationsGranted,
         uiState.permissionStatus.overlayPermissionGranted,
     ) {
-        if (uiState.isLoading || onboardingDismissed) return@LaunchedEffect
+        if (!onboardingActive) return@LaunchedEffect
         val perms = uiState.permissionStatus
         val currentStep = currentStepState.value
 
@@ -238,22 +244,23 @@ fun LinePreviewRoot(
 
         if (nextStep == null) {
             // 所有權限都已授予且教學步驟也看過 → 結束導覽。
-            onboardingDismissed = true
-            viewModel.completeOnboarding()
-            onboardingStep = null
+            dismissOnboarding()
             return@LaunchedEffect
         }
 
         if (currentStep != nextStep) {
             onboardingStep = nextStep
-            // 使用者已看過目前這個步驟 → 記住，避免下次啟動重複顯示
-            viewModel.completeOnboarding()
         }
     }
+
+    // 使用者可能剛從系統設定返回「使用量存取」頁，
+    // 每次回到前景都遞增，讓 hasUsageAccess 重新計算。
+    var usageAccessTick by remember { mutableStateOf(0) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshPermissions()
         viewModel.markAllMessagesReadOnAppOpen()
+        usageAccessTick++
     }
 
     LaunchedEffect(bubbleFeedback) {
@@ -279,6 +286,21 @@ fun LinePreviewRoot(
 
     val openOverlaySettings = {
         context.startActivity(FloatingBubbleOverlayController.buildOverlayPermissionIntent(context))
+    }
+
+    // 注意：可選 App 清單絕不可以這裡在主執行緒同步載入。
+    // listSelectableApps 會查詢數百個套件並逐一讀取標籤，在啟動組譯時執行可能造成嚴重卡頓/ANR，
+    // 甚至讓系統殺掉處理程序，導致通知監聽服務失效。改由 ExcludedAppsDialog 開啟時於 IO 執行緒載入。
+
+    // 是否已取得「使用量存取」權限（偵測前景 App 所需）。
+    // 使用者可能剛從系統設定返回，因此每次回到前景（ON_RESUME）都重新檢查。
+    val hasUsageAccess = remember(
+        uiState.isLoading,
+        usageAccessTick,
+    ) {
+        runCatching {
+            com.example.service.ForegroundAppDetector.hasUsageAccess(context)
+        }.getOrDefault(false)
     }
 
     var activePreviewRingtone by remember { mutableStateOf<Ringtone?>(null) }
@@ -574,6 +596,20 @@ fun LinePreviewRoot(
                                                 viewModel.triggerBubbleTestPopup()
                                                 scope.launch { snackbarHostState.showSnackbar("已彈出測試氣泡通知") }
                                             },
+                                            onToggleHideInLandscape = viewModel::setBubbleHideInLandscape,
+                                            onExcludedPackagesChange = viewModel::setBubbleExcludedPackages,
+                                            hasUsageAccess = hasUsageAccess,
+                                            onRequestUsageAccess = {
+                                                val opened = com.example.service.ForegroundAppDetector
+                                                    .openUsageAccessSettings(context)
+                                                if (!opened) {
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar(
+                                                            "此裝置找不到「使用量存取」設定頁，請手動至系統設定開啟",
+                                                        )
+                                                    }
+                                                }
+                                            },
                                             onTriggerMultiSenderTestBubble = {
                                                 viewModel.triggerMultiSenderBubbleTest()
                                                 scope.launch { snackbarHostState.showSnackbar("已彈出雙發送者測試氣泡") }
@@ -826,6 +862,20 @@ fun LinePreviewRoot(
                                     onSandboxSwipeFeedback = { msg ->
                                         scope.launch { snackbarHostState.showSnackbar(msg) }
                                     },
+                                    onToggleHideInLandscape = viewModel::setBubbleHideInLandscape,
+                                    onExcludedPackagesChange = viewModel::setBubbleExcludedPackages,
+                                    hasUsageAccess = hasUsageAccess,
+                                    onRequestUsageAccess = {
+                                        val opened = com.example.service.ForegroundAppDetector
+                                            .openUsageAccessSettings(context)
+                                        if (!opened) {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    "此裝置找不到「使用量存取」設定頁，請手動至系統設定開啟",
+                                                )
+                                            }
+                                        }
+                                    },
                                 )
                             }
 
@@ -1012,13 +1062,9 @@ fun LinePreviewRoot(
                             // 首次安裝的權限導覽：使用 Dialog（獨立視窗、最高 z-order），
                             // 避免被任何全螢幕元件覆蓋而導致按鈕按不到。
                             val currentOnboardingStep = onboardingStep
-                            if (currentOnboardingStep != null) {
+                            if (onboardingActive && currentOnboardingStep != null) {
                                 androidx.compose.ui.window.Dialog(
-                                    onDismissRequest = {
-                                        onboardingDismissed = true
-                                        viewModel.completeOnboarding()
-                                        onboardingStep = null
-                                    },
+                                    onDismissRequest = { dismissOnboarding() },
                                     properties = androidx.compose.ui.window.DialogProperties(
                                         dismissOnBackPress = true,
                                         dismissOnClickOutside = false,
@@ -1064,16 +1110,8 @@ fun LinePreviewRoot(
                                             ).show()
                                         }
                                     },
-                                    onFinish = {
-                                        onboardingDismissed = true
-                                        viewModel.completeOnboarding()
-                                        onboardingStep = null
-                                    },
-                                    onSkip = {
-                                        onboardingDismissed = true
-                                        viewModel.completeOnboarding()
-                                        onboardingStep = null
-                                    },
+                                    onFinish = { dismissOnboarding() },
+                                    onSkip = { dismissOnboarding() },
                                     )
                                     }
                                 }
@@ -1086,7 +1124,7 @@ fun LinePreviewRoot(
 
         // In-App Floating Bubbles fallback (supports free-drag, edge-docking, and multi-sender independent bubbles)
         // 首次安裝導覽期間不渲染：此層是全螢幕 Box，會覆蓋並攔截導覽按鈕的觸控事件。
-        if (inAppBubbles.isNotEmpty() && onboardingStep == null) {
+        if (inAppBubbles.isNotEmpty() && !onboardingActive) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()

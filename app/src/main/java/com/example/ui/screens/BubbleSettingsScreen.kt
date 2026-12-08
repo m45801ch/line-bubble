@@ -106,9 +106,21 @@ fun BubbleSettingsScreen(
     onTriggerSystemTestBubble: () -> Unit,
     onTriggerMultiSenderTestBubble: () -> Unit,
     onSandboxSwipeFeedback: (String) -> Unit,
+    /** 橫屏時是否不顯示氣泡。 */
+    onToggleHideInLandscape: (Boolean) -> Unit = {},
+    /** 不顯示氣泡的 App 套件集合變更。 */
+    onExcludedPackagesChange: (Set<String>) -> Unit = {},
+    /** 是否已取得「使用量存取」權限（偵測前景 App 所需）。 */
+    hasUsageAccess: Boolean = false,
+    /** 前往系統設定開啟「使用量存取」授權。 */
+    onRequestUsageAccess: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val brand = LocalBrandColors.current
+    // App 挑選對話框的狀態必須放在 LazyColumn 之外，
+    // 否則 item recomposition 時 remember 會被重置，造成「按了沒反應」。
+    var showAppPicker by remember { mutableStateOf(false) }
     var editingDirection by remember { mutableStateOf<SwipeDirection?>(null) }
     var editingTapAction by remember { mutableStateOf(false) }
     var sandboxBubbleVisible by remember { mutableStateOf(true) }
@@ -142,6 +154,19 @@ fun BubbleSettingsScreen(
             offsetYDp = sandboxOffsetYDp,
             isEdgeDocked = sandboxEdgeDocked,
             dockedRightEdge = sandboxDockedRight,
+        )
+    }
+
+    // App 挑選對話框：放在 LazyColumn 之外，確保點擊狀態穩定不被 item 重組重置。
+    // App 清單由對話框開啟時在 IO 執行緒自行載入，不由上層預先傳入。
+    if (showAppPicker) {
+        ExcludedAppsDialog(
+            excludedPackages = bubblePrefs.excludedPackages,
+            onConfirm = { chosen ->
+                showAppPicker = false
+                onExcludedPackagesChange(chosen)
+            },
+            onDismiss = { showAppPicker = false },
         )
     }
 
@@ -600,6 +625,109 @@ fun BubbleSettingsScreen(
         }
 
         // 4. Size, Opacity & Timed Fade / Edge Dock / Auto-Hide Settings
+        item {
+            BubbleSectionCard(
+                title = "顯示範圍",
+                helpDescription = "控制氣泡在哪些情況下不出現，避免遮住畫面或干擾正在使用的 App。",
+            ) {
+                // 橫屏時不顯示
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "切換成橫屏時不顯示氣泡",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = "手機轉為橫向時停止顯示懸浮氣泡。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    CompactSwitch(
+                        checked = bubblePrefs.hideInLandscape,
+                        onCheckedChange = onToggleHideInLandscape,
+                        testTag = "switch_hide_in_landscape",
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // 指定 App 不顯示
+                // 已排除清單的標題取得也放在 IO 執行緒，避免在組譯時同步查詢 PackageManager。
+                val excludedLabelsState = androidx.compose.runtime.produceState(
+                    initialValue = bubblePrefs.excludedPackages.toList(),
+                    key1 = bubblePrefs.excludedPackages,
+                ) {
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        bubblePrefs.excludedPackages.map { pkg ->
+                            runCatching {
+                                val appInfo = context.packageManager.getApplicationInfo(pkg, 0)
+                                context.packageManager.getApplicationLabel(appInfo).toString()
+                            }.getOrNull() ?: pkg
+                        }
+                    }
+                }
+                val excludedLabels = excludedLabelsState.value
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "在特定 App 不顯示氣泡",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = if (excludedLabels.isEmpty()) {
+                                "尚未設定；點右側選擇要排除的 App。"
+                            } else {
+                                "已排除：${excludedLabels.joinToString("、")}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showAppPicker = true },
+                        modifier = Modifier.testTag("button_excluded_apps"),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text(if (excludedLabels.isEmpty()) "選擇" else "修改")
+                    }
+                }
+
+                // 未取得「使用量存取」權限時，Android 10+ 無法得知前景 App，
+                // 排除功能會失效，因此提示使用者前往授權。
+                if (!hasUsageAccess) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "需要「使用量存取」權限才能偵測前景 App（Android 10 以上必要）。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(
+                            onClick = onRequestUsageAccess,
+                            modifier = Modifier.testTag("button_usage_access"),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("前往授權")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Size, Opacity & Timed Fade / Edge Dock / Auto-Hide Settings
         item {
             BubbleSectionCard(title = "大小、透明度與閒置貼邊／隱藏") {
                 // Bubble Size Slider

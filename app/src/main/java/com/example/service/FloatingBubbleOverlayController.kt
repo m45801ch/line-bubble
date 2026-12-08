@@ -122,6 +122,24 @@ class FloatingBubbleOverlayController(
             return
         }
 
+        // 裝置為橫屏且使用者選擇「橫屏不顯示氣泡」→ 不顯示
+        // 使用者排除的 App 正在前景 → 不顯示氣泡
+        //
+        // 全部「fail-open」：偵測失敗/例外時一律照常顯示氣泡，
+        // 絕對不能因為輔助偵測出錯就讓所有功能消失。
+        val suppressBubble = runCatching {
+            val landscapeSuppressed = prefs.hideInLandscape &&
+                ForegroundAppDetector.isLandscape(context)
+            val excludedSuppressed = if (prefs.excludedPackages.isEmpty()) {
+                false
+            } else {
+                val foreground = ForegroundAppDetector.currentForegroundPackage(context)
+                foreground != null && foreground in prefs.excludedPackages
+            }
+            landscapeSuppressed || excludedSuppressed
+        }.getOrDefault(false)
+        if (suppressBubble) return
+
         val recent = messageRepository.getRecentMessagesForNotification(conversationKey, limit = 10)
         val latest = recent.lastOrNull() ?: return
         val unreadCount = messageRepository.getUnreadCountForConversation(conversationKey).coerceAtLeast(1)

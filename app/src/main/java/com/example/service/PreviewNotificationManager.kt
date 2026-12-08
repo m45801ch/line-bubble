@@ -184,9 +184,19 @@ class PreviewNotificationManager(
             ensureChannels()
         }
         val channelId = resolveChannelId(source, quietPreview, alertSoundUri)
-        val badgeDot = if (source == AppSource.LINE) "🟢" else "🔵"
-        val accentColor = if (source == AppSource.LINE) COLOR_LINE_GREEN else COLOR_WORKS_BLUE
         val isGroup = recentMessages.any { it.isGroupChat || !it.subSender.isNullOrBlank() }
+        // 通知列文字顏色由 Android SystemUI 統一控制，App 無法用 Spannable 改色。
+        // 改用彩色圓點 emoji 直接嵌在名稱前，SystemUI 會照常顯示 emoji 顏色，
+        // 與懸浮氣泡外框的規則一致：個人綠 / 群組亮紫 / LINE WORKS 淺藍。
+        val badgeDot = PreviewNotificationManager.badgeDot(
+            isGroup = isGroup,
+            source = source,
+        )
+        val accentColor = when {
+            isGroup -> 0xFF9B72CF.toInt()
+            source == AppSource.LINE_WORKS -> COLOR_WORKS_BLUE
+            else -> COLOR_LINE_GREEN
+        }
 
         val avatar = avatarStore.get(conversationKey)
         val mePerson = Person.Builder().setName("我").build()
@@ -202,25 +212,11 @@ class PreviewNotificationManager(
                 },
             )
 
-        // 發送者名稱依類型著色，與懸浮氣泡外框一致：
-        // 個人 → LINE 綠 / 群組 → 亮紫 / LINE WORKS → 淺藍
-        val senderNameColor = com.example.ui.components.BubbleAccentColor
-            .argbForNotification(isGroup = isGroup, source = source)
-
-        // 對話標題（通知列主要顯示的名稱位置）著色
-        val conversationTitle = android.text.SpannableString(
-            buildString {
-                append("$badgeDot ${latest.senderName}")
-                if (isGroup) append(" · 群組")
-                if (recentMessages.size > 1) append(" (${recentMessages.size}則)")
-            },
-        )
-        conversationTitle.setSpan(
-            android.text.style.ForegroundColorSpan(senderNameColor),
-            badgeDot.length + 1,
-            badgeDot.length + 1 + latest.senderName.length,
-            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-        )
+        val conversationTitle = buildString {
+            append("$badgeDot ${latest.senderName}")
+            if (isGroup) append(" · 群組")
+            if (recentMessages.size > 1) append(" (${recentMessages.size}則)")
+        }
         messagingStyle.setConversationTitle(conversationTitle)
 
         recentMessages.forEach { msg ->
@@ -255,36 +251,14 @@ class PreviewNotificationManager(
             append(latest.messageText)
         }
 
-        // 標題：圓點 + 發送者名稱（名稱著色）
-        val titleText = android.text.SpannableString("$badgeDot ${latest.senderName}")
-        titleText.setSpan(
-            android.text.style.ForegroundColorSpan(senderNameColor),
-            badgeDot.length + 1,
-            titleText.length,
-            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-        )
-
-        // 內容：群組時把發送者名稱也著色，便於辨識誰說的
-        val collapsedSpanned = android.text.SpannableString(collapsedText)
-        latest.subSender?.let { sub ->
-            val prefix = "[共 ${recentMessages.size} 則] "
-            val start = if (recentMessages.size > 1) prefix.length else 0
-            val end = start + sub.length + 1
-            if (end <= collapsedSpanned.length) {
-                collapsedSpanned.setSpan(
-                    android.text.style.ForegroundColorSpan(senderNameColor),
-                    start,
-                    end,
-                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                )
-            }
-        }
+        // 標題與內容直接使用純文字 + 彩色圓點 emoji（SystemUI 不支援 Spannable 改色）
+        val titleText = "$badgeDot ${latest.senderName}"
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification_preview)
             .setColor(accentColor)
             .setContentTitle(titleText)
-            .setContentText(collapsedSpanned)
+            .setContentText(collapsedText)
             .setSubText(if (isGroup) "${source.displayName} 群組" else source.displayName)
             .setStyle(messagingStyle)
             .setWhen(latest.timestamp)
@@ -404,6 +378,19 @@ class PreviewNotificationManager(
 
         const val COLOR_LINE_GREEN = 0xFF06C755.toInt()
         const val COLOR_WORKS_BLUE = 0xFF1677FF.toInt()
+
+        /**
+         * 通知列的來源圓點。
+         *
+         * Android SystemUI 統一控制通知文字顏色（深色模式為白色），
+         * App 無法用 Spannable 改色；改用彩色 emoji 圓點嵌在名稱前，
+         * 與懸浮氣泡外框的規則一致。
+         */
+        fun badgeDot(isGroup: Boolean, source: AppSource): String = when {
+            isGroup -> "🟣"
+            source == AppSource.LINE_WORKS -> "🔵"
+            else -> "🟢"
+        }
 
         fun resolveSoundTitle(context: Context, uriString: String?): String? {
             if (uriString.isNullOrBlank()) return null

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -7,11 +8,23 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 引導使用者將本 App 加入電池最佳化白名單，避免背景被殺掉 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 用於偵測目前前景 App，以支援「在特定 App 不顯示氣泡」功能。
+         此權限需使用者在系統設定中手動授權（使用量存取）。 -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
 
     <queries>
         <package android:name="jp.naver.line.android" />
         <package android:name="com.worksmobile.works" />
         <package android:name="com.naver.works" />
+        <!-- Android 11+ 的套件可見性限制：若不宣告這段，
+             queryIntentActivities 只會回傳上面列出的套件，
+             導致「選擇不顯示氣泡的 App」清單是空的。 -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

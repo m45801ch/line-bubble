@@ -49,6 +49,19 @@ data class BubblePreferences(
     val swipeRightAction: BubbleSwipeAction = BubbleSwipeAction.MARK_READ_AND_DISMISS,
     val lastPositionXDp: Float? = null,
     val lastPositionYDp: Float? = null,
+    /**
+     * 裝置切成橫屏時是否仍顯示懸浮氣泡。
+     *
+     * true = 橫屏時不顯示（預設，避免橫屏時氣泡遮住畫面）。
+     */
+    val hideInLandscape: Boolean = true,
+    /**
+     * 不顯示氣泡的來源 App 套件名稱集合。
+     *
+     * 使用者可在設定中挑選特定 App（例如影片播放、遊戲），在這些 App
+     * 前景時不顯示懸浮氣泡。
+     */
+    val excludedPackages: Set<String> = emptySet(),
 ) {
     fun actionFor(direction: SwipeDirection): BubbleSwipeAction = when (direction) {
         SwipeDirection.UP -> swipeUpAction

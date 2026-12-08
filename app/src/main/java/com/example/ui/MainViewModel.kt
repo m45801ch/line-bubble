@@ -22,6 +22,7 @@ import com.example.service.ActiveBubbleState
 import com.example.service.ConversationLauncher
 import com.example.service.LaunchChatResult
 import com.example.service.MessageNotificationListenerService
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -267,6 +268,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 設定「橫屏時是否不顯示氣泡」。 */
+    fun setBubbleHideInLandscape(hide: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setBubbleHideInLandscape(hide)
+        }
+    }
+
+    /** 設定不顯示氣泡的來源 App 套件集合。 */
+    fun setBubbleExcludedPackages(packages: Set<String>) {
+        viewModelScope.launch {
+            preferencesRepository.setBubbleExcludedPackages(packages)
+        }
+    }
+
     /**
      * 手動指派群組成員的頭像。     *
      * LINE 的群組通知不保證附帶成員個人頭像，因此提供手動設定；
@@ -429,9 +444,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * 標記首次安裝導覽已完成，之後不再自動顯示。
+     *
+     * 使用 [NonCancellable]：即使使用者按完「我知道了」就立刻關閉 App、
+     * ViewModel 被清除，這次寫入仍會完成，避免下次啟動又跳出導覽。
      */
     fun completeOnboarding() {
-        viewModelScope.launch { preferencesRepository.setOnboardingCompleted(true) }
+        viewModelScope.launch(NonCancellable) {
+            preferencesRepository.setOnboardingCompleted(true)
+        }
     }
 
     fun purgeExpiredNow() {

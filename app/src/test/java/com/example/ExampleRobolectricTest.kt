@@ -3426,7 +3426,7 @@ class ExampleRobolectricTest {
         // 先開啟「自行輸入」對話框，三個輸入欄位才會出現
         // 「小氣泡幾秒後完全關閉隱藏」位於設定頁較下方，需先捲動到可見
         // 「小氣泡幾秒後完全關閉隱藏」位於第 4 個 item（大小／不透明度／計時設定）
-        composeRule.onNodeWithTag("bubble_settings_lazy_column").performScrollToIndex(3)
+        composeRule.onNodeWithTag("bubble_settings_lazy_column").performScrollToIndex(4)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bubble_auto_hide_custom_chip")
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
@@ -3511,7 +3511,7 @@ class ExampleRobolectricTest {
         val screenRight = 360f
 
         // 捲動到時間設定所在的 item，確保節點已渲染
-        composeRule.onNodeWithTag("bubble_settings_lazy_column").performScrollToIndex(3)
+        composeRule.onNodeWithTag("bubble_settings_lazy_column").performScrollToIndex(4)
         composeRule.waitForIdle()
 
         listOf(
@@ -5322,20 +5322,162 @@ class ExampleRobolectricTest {
     }
 
     /**
-     * 通知列標題與內容的名稱顏色應與氣泡外框一致。
+     * 通知列使用彩色圓點 emoji 區分類型（SystemUI 不支援 Spannable 改色）。
      */
     @Test
-    fun notificationSenderColorMatchesBubbleAccent() {
-        val personal = com.example.ui.components.BubbleAccentColor
-            .argbForNotification(isGroup = false, source = AppSource.LINE)
-        val group = com.example.ui.components.BubbleAccentColor
-            .argbForNotification(isGroup = true, source = AppSource.LINE)
-        val works = com.example.ui.components.BubbleAccentColor
-            .argbForNotification(isGroup = false, source = AppSource.LINE_WORKS)
+    fun notificationBadgeDotUsesThreeColors() {
+        assertEquals(
+            "🟢",
+            PreviewNotificationManager.badgeDot(isGroup = false, source = AppSource.LINE),
+        )
+        assertEquals(
+            "🟣",
+            PreviewNotificationManager.badgeDot(isGroup = true, source = AppSource.LINE),
+        )
+        assertEquals(
+            "🔵",
+            PreviewNotificationManager.badgeDot(isGroup = false, source = AppSource.LINE_WORKS),
+        )
+    }
+    /**
+     * 導覽完成後（onboardingCompleted = true）即使權限全部授予，
+     * 也不可再算出任何步驟 —— 這是「重新進入 App 又跳出第 5 步」的根因。
+     *
+     * 這裡驗證 nextStep 在「全部權限已授予、但從未看過背景提示」時會回傳
+     * BACKGROUND_TIPS（因此呼叫端必須先用 onboardingCompleted 擋掉）。
+     */
+    @Test
+    fun onboardingNextStepWouldShowBackgroundTipsWhenAllGranted() {
+        // 全部權限已授予、本次尚未看過任何教學步驟 → 會算出 BACKGROUND_TIPS
+        val next = OnboardingStep.nextStep(
+            notificationListenerGranted = true,
+            postNotificationsGranted = true,
+            overlayPermissionGranted = true,
+            alreadySeenBubbleStep = true,
+            alreadySeenBackgroundTips = false,
+        )
+        assertEquals(
+            "全部權限授予但未看過背景提示時會算出 BACKGROUND_TIPS（呼叫端必須以 onboardingCompleted 擋掉）",
+            OnboardingStep.BACKGROUND_TIPS,
+            next,
+        )
+    }
 
-        assertEquals(0xFF06C755.toInt(), personal)
-        assertEquals(0xFF9B72CF.toInt(), group)
-        assertEquals(0xFF38BDF8.toInt(), works)
+    /**
+     * onboardingCompleted 應可正確持久化並讀回。
+     */
+    @Test
+    fun onboardingCompletedPersistsToPreferences() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+        // 先明確設回 false（DataStore 可能被其他測試寫過）
+        prefsRepo.setOnboardingCompleted(false)
+        assertEquals(false, prefsRepo.preferencesFlow.first().onboardingCompleted)
+        // 標記完成後應讀回 true
+        prefsRepo.setOnboardingCompleted(true)
+        assertEquals(true, prefsRepo.preferencesFlow.first().onboardingCompleted)
+        // 再次寫入 true 應保持 true（冪等）
+        prefsRepo.setOnboardingCompleted(true)
+        assertEquals(true, prefsRepo.preferencesFlow.first().onboardingCompleted)
+    }
+
+    /**
+     * 橫屏與排除 App 的設定應可正確持久化。
+     */
+    @Test
+    fun bubbleVisibilitySettingsPersist() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+
+        prefsRepo.setBubbleHideInLandscape(false)
+        assertEquals(false, prefsRepo.preferencesFlow.first().bubble.hideInLandscape)
+        prefsRepo.setBubbleHideInLandscape(true)
+        assertEquals(true, prefsRepo.preferencesFlow.first().bubble.hideInLandscape)
+
+        prefsRepo.setBubbleExcludedPackages(setOf("com.example.video", "com.example.game"))
+        assertEquals(
+            setOf("com.example.video", "com.example.game"),
+            prefsRepo.preferencesFlow.first().bubble.excludedPackages,
+        )
+        // 空白項目應被清掉
+        prefsRepo.setBubbleExcludedPackages(setOf("  ", "com.example.video", ""))
+        assertEquals(
+            setOf("com.example.video"),
+            prefsRepo.preferencesFlow.first().bubble.excludedPackages,
+        )
+    }
+
+    /**
+     * 預設值：橫屏不顯示（true）、排除清單為空。
+     */
+    @Test
+    fun bubbleVisibilityDefaults() {
+        val defaults = com.example.data.BubblePreferences()
+        assertEquals(true, defaults.hideInLandscape)
+        assertTrue(defaults.excludedPackages.isEmpty())
+    }
+
+    /**
+     * 排除 App 對話框應自動列出已安裝的 App，且可搜尋篩選。
+     */
+    @Test
+    fun excludedAppsDialogShowsInstalledApps() {
+        val apps = listOf(
+            com.example.service.ForegroundAppDetector.SelectableApp("com.example.video", "影片播放器"),
+            com.example.service.ForegroundAppDetector.SelectableApp("com.example.game", "遊戲"),
+        )
+        var confirmed: Set<String>? = null
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                com.example.ui.screens.ExcludedAppsDialog(
+                    selectableApps = apps,
+                    excludedPackages = setOf("com.example.game"),
+                    onConfirm = { confirmed = it },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        // 自動載入全部 App（不需先輸入搜尋），用 testTag 定位避免與搜尋框文字衝突
+        composeRule.onNodeWithTag("excluded_app_com.example.video", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("excluded_app_com.example.game", useUnmergedTree = true).assertExists()
+
+        // 可勾選/取消
+        composeRule.onNodeWithTag("excluded_app_com.example.video", useUnmergedTree = true)
+            .performClick()
+        composeRule.onNodeWithTag("excluded_app_com.example.game", useUnmergedTree = true)
+            .performClick()
+        composeRule.onNodeWithTag("excluded_apps_confirm").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(setOf("com.example.video"), confirmed)
+    }
+
+    /**
+     * 搜尋 App 應可篩選清單。
+     */
+    @Test
+    fun excludedAppsDialogSearchFiltersList() {
+        val apps = listOf(
+            com.example.service.ForegroundAppDetector.SelectableApp("com.example.video", "影片播放器"),
+            com.example.service.ForegroundAppDetector.SelectableApp("com.example.game", "遊戲"),
+        )
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                com.example.ui.screens.ExcludedAppsDialog(
+                    selectableApps = apps,
+                    excludedPackages = emptySet(),
+                    onConfirm = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("excluded_apps_search").performTextReplacement("遊戲")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("excluded_app_com.example.game", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("excluded_app_com.example.video", useUnmergedTree = true).assertDoesNotExist()
     }
 
     /**
