@@ -33,6 +33,19 @@ class PreviewNotificationManager(
     private val avatarStore: AvatarStore,
 ) {
 
+    /**
+     * 目前顯示中的預覽通知：通知 id → 對話鍵。
+     *
+     * 通知被移除時（使用者滑掉），系統只會給我們通知 id，無法反推對話鍵，
+     * 因此必須先記錄這層對應，才能一併移除對應的懸浮氣泡。
+     */
+    private val activePreviewConversations =
+        java.util.concurrent.ConcurrentHashMap<Int, String>()
+
+    /** 由本 App 主動取消的通知 id（不視為使用者滑掉）。 */
+    private val selfCancelledPreviewIds =
+        java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
     fun ensureChannels(
         lineAlertSoundUri: Uri? = null,
         worksAlertSoundUri: Uri? = null,
@@ -286,6 +299,7 @@ class PreviewNotificationManager(
         val notificationId = notificationIdFor(conversationKey)
         return try {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            rememberActivePreview(notificationId, conversationKey)
             true
         } catch (_: SecurityException) {
             // Fallback to default alert channel if a captured/custom URI cannot be accessed
@@ -296,6 +310,7 @@ class PreviewNotificationManager(
                         .setChannelId(fallbackChannel)
                         .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
                     NotificationManagerCompat.from(context).notify(notificationId, fallbackBuilder.build())
+                    rememberActivePreview(notificationId, conversationKey)
                     true
                 }.getOrDefault(false)
             } else {
@@ -305,12 +320,43 @@ class PreviewNotificationManager(
     }
 
     fun cancelConversationPreview(conversationKey: String) {
-        NotificationManagerCompat.from(context).cancel(notificationIdFor(conversationKey))
+        val id = notificationIdFor(conversationKey)
+        // 標記為「本 App 主動取消」，避免通知移除回呼把它誤判成使用者滑掉，
+        // 進而重複觸發氣泡移除（或誤刪剛建立的氣泡）。
+        markSelfCancelled(id)
+        NotificationManagerCompat.from(context).cancel(id)
     }
 
     fun cancelAllPreviews() {
+        activePreviewConversations.keys.forEach { markSelfCancelled(it) }
         NotificationManagerCompat.from(context).cancelAll()
+        activePreviewConversations.clear()
     }
+
+    /** 記錄「通知 id → 對話鍵」，供通知被移除時反查。 */
+    private fun rememberActivePreview(notificationId: Int, conversationKey: String) {
+        activePreviewConversations[notificationId] = conversationKey
+        selfCancelledPreviewIds.remove(notificationId)
+    }
+
+    private fun markSelfCancelled(notificationId: Int) {
+        selfCancelledPreviewIds.add(notificationId)
+        activePreviewConversations.remove(notificationId)
+    }
+
+    /**
+     * 反查某個通知 id 對應的對話鍵（僅限本 App 的預覽通知）。
+     */
+    fun conversationKeyForPreviewId(notificationId: Int): String? =
+        activePreviewConversations[notificationId]
+
+    /**
+     * 取出並清除「本 App 主動取消」標記。
+     *
+     * @return true 表示這個通知是本 App 自己取消的，不應視為使用者滑掉。
+     */
+    fun consumeSelfCancelledPreview(notificationId: Int): Boolean =
+        selfCancelledPreviewIds.remove(notificationId)
 
     private fun resolveTapIntent(conversationKey: String): PendingIntent {
         val captured = pendingIntentStore.get(conversationKey)

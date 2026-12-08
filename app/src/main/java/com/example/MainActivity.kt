@@ -598,6 +598,7 @@ fun LinePreviewRoot(
                                             },
                                             onToggleHideInLandscape = viewModel::setBubbleHideInLandscape,
                                             onExcludedPackagesChange = viewModel::setBubbleExcludedPackages,
+                                            onToggleDismissOnNotificationRemoved = viewModel::setBubbleDismissOnNotificationRemoved,
                                             hasUsageAccess = hasUsageAccess,
                                             onRequestUsageAccess = {
                                                 val opened = com.example.service.ForegroundAppDetector
@@ -864,6 +865,7 @@ fun LinePreviewRoot(
                                     },
                                     onToggleHideInLandscape = viewModel::setBubbleHideInLandscape,
                                     onExcludedPackagesChange = viewModel::setBubbleExcludedPackages,
+                                            onToggleDismissOnNotificationRemoved = viewModel::setBubbleDismissOnNotificationRemoved,
                                     hasUsageAccess = hasUsageAccess,
                                     onRequestUsageAccess = {
                                         val opened = com.example.service.ForegroundAppDetector

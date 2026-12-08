@@ -285,7 +285,7 @@ class FloatingBubbleOverlayController(
      */
     fun handleInAppMessageTextTap(state: ActiveBubbleState) {
         executeSwipeAction(
-            action = BubbleSwipeAction.OPEN_SOURCE_APP,
+            action = BubbleSwipeAction.OPEN_PREVIEW_APP,
             state = state,
             isSystemOverlay = false,
             onToggleMessage = {},
@@ -593,7 +593,7 @@ class FloatingBubbleOverlayController(
             onTapMessageText = {
                 // 點擊訊息框文字 → 預設進入該 App 的訊息記錄介面
                 executeSwipeAction(
-                    action = BubbleSwipeAction.OPEN_SOURCE_APP,
+                    action = BubbleSwipeAction.OPEN_PREVIEW_APP,
                     state = managed.state,
                     isSystemOverlay = true,
                     onToggleMessage = {},
@@ -904,13 +904,6 @@ class FloatingBubbleOverlayController(
                     _lastBubbleFeedback.value = "此裝置尚未安裝 ${result.source.displayName}，已改為開啟預覽"
                     openPreviewDetail(state.conversationKey)
                 }
-            }
-
-            BubbleSwipeAction.OPEN_SOURCE_APP -> {
-                onDismiss()
-                scope.launch { messageRepository.markConversationRead(state.conversationKey) }
-                previewNotificationManager.cancelConversationPreview(state.conversationKey)
-                openPreviewDetail(state.conversationKey)
             }
 
             BubbleSwipeAction.OPEN_PREVIEW_APP -> {

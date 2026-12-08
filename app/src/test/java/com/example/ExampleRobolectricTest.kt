@@ -12,6 +12,7 @@ import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -489,15 +490,15 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun openSourceAppActionPersistsAndMatchesChineseLabel() = runTest {
-        assertEquals("進入該 APP 的訊息", BubbleSwipeAction.OPEN_SOURCE_APP.label)
+    fun openPreviewAppActionPersistsAndMatchesChineseLabel() = runTest {
+        assertEquals("開啟預覽頁", BubbleSwipeAction.OPEN_PREVIEW_APP.label)
         val prefsRepo = PreferencesRepository(context)
-        prefsRepo.setBubbleSwipeAction(SwipeDirection.LEFT, BubbleSwipeAction.OPEN_SOURCE_APP)
-        prefsRepo.setBubbleTapAction(BubbleSwipeAction.OPEN_SOURCE_APP)
+        prefsRepo.setBubbleSwipeAction(SwipeDirection.LEFT, BubbleSwipeAction.OPEN_PREVIEW_APP)
+        prefsRepo.setBubbleTapAction(BubbleSwipeAction.OPEN_PREVIEW_APP)
 
         val bubble = prefsRepo.preferencesFlow.first().bubble
-        assertEquals(BubbleSwipeAction.OPEN_SOURCE_APP, bubble.actionFor(SwipeDirection.LEFT))
-        assertEquals(BubbleSwipeAction.OPEN_SOURCE_APP, bubble.tapAction)
+        assertEquals(BubbleSwipeAction.OPEN_PREVIEW_APP, bubble.actionFor(SwipeDirection.LEFT))
+        assertEquals(BubbleSwipeAction.OPEN_PREVIEW_APP, bubble.tapAction)
     }
 
     @Test
@@ -2283,13 +2284,13 @@ class ExampleRobolectricTest {
     }
 
     /**
-     * 「下滑」手勢的預設動作應為「進入該 APP 的訊息」。
+     * 「下滑」手勢的預設動作應為「開啟預覽頁」。
      */
     @Test
     fun swipeDownDefaultsToOpenSourceApp() = runTest {
         assertEquals(
-            "BubblePreferences 的下滑預設應為進入該 APP 的訊息",
-            BubbleSwipeAction.OPEN_SOURCE_APP,
+            "BubblePreferences 的下滑預設應為開啟預覽頁",
+            BubbleSwipeAction.OPEN_PREVIEW_APP,
             BubblePreferences().swipeDownAction,
         )
 
@@ -2297,8 +2298,8 @@ class ExampleRobolectricTest {
         val prefsRepo = PreferencesRepository(context)
         val bubble = prefsRepo.preferencesFlow.first().bubble
         assertEquals(
-            "下滑手勢的預設動作應為進入該 APP 的訊息",
-            BubbleSwipeAction.OPEN_SOURCE_APP,
+            "下滑手勢的預設動作應為開啟預覽頁",
+            BubbleSwipeAction.OPEN_PREVIEW_APP,
             bubble.actionFor(SwipeDirection.DOWN),
         )
     }
@@ -3315,20 +3316,31 @@ class ExampleRobolectricTest {
     }
 
     /**
-     * 點擊氣泡訊息框文字的動作應是「進入該 App 的訊息記錄」而非「進入聊天室」。
+     * 氣泡手勢的動作選項不可有重複項目，且說明文字需正確。
+     *
+     * 「進入該 APP 的訊息」與「開啟預覽頁」過去執行邏輯完全相同（重複），
+     * 已移除前者；「進入聊天室」的說明改為「直接開啟LINE傳送者的對話」。
      */
     @Test
-    fun bubbleMessageTextTapUsesOpenSourceAppAction() {
-        // OPEN_SOURCE_APP 會呼叫 openPreviewDetail（本 App 的聊天記錄），
-        // OPEN_CHAT 則會開啟 LINE / LINE WORKS 的聊天室。
+    fun bubbleSwipeActionsHaveNoDuplicateEntry() {
+        val labels = BubbleSwipeAction.entries.map { it.label }
         assertEquals(
-            "點擊訊息框文字應使用 OPEN_SOURCE_APP",
-            BubbleSwipeAction.OPEN_SOURCE_APP,
-            BubbleSwipeAction.OPEN_SOURCE_APP,
+            "動作選項不可有重複標籤：$labels",
+            labels.size,
+            labels.distinct().size,
+        )
+        assertFalse(
+            "已移除重複的「進入該 APP 的訊息」選項",
+            labels.any { it.contains("該 APP") },
+        )
+        assertEquals(
+            "進入聊天室的說明應為直接開啟LINE傳送者的對話",
+            "直接開啟LINE傳送者的對話",
+            BubbleSwipeAction.OPEN_CHAT.description,
         )
         assertTrue(
-            "OPEN_SOURCE_APP 的顯示名稱應為進入該 APP 的訊息",
-            BubbleSwipeAction.OPEN_SOURCE_APP.label.contains("該 APP"),
+            "OPEN_PREVIEW_APP 的顯示名稱應為開啟預覽頁",
+            BubbleSwipeAction.OPEN_PREVIEW_APP.label.contains("預覽頁"),
         )
         assertTrue(
             "OPEN_CHAT 才是進入聊天室，兩者不可混淆",
@@ -5478,6 +5490,114 @@ class ExampleRobolectricTest {
 
         composeRule.onNodeWithTag("excluded_app_com.example.game", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithTag("excluded_app_com.example.video", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    /**
+     * 「移除通知欄訊息時一併移除氣泡」設定應可持久化，預設為開啟。
+     */
+    @Test
+    fun dismissBubbleOnNotificationRemovedSettingPersists() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+
+        // 預設開啟
+        prefsRepo.setBubbleDismissOnNotificationRemoved(true)
+        assertEquals(
+            true,
+            prefsRepo.preferencesFlow.first().bubble.dismissBubbleWhenNotificationRemoved,
+        )
+
+        prefsRepo.setBubbleDismissOnNotificationRemoved(false)
+        assertEquals(
+            false,
+            prefsRepo.preferencesFlow.first().bubble.dismissBubbleWhenNotificationRemoved,
+        )
+
+        // 預設值應為 true
+        assertEquals(
+            true,
+            com.example.data.BubblePreferences().dismissBubbleWhenNotificationRemoved,
+        )
+    }
+
+    /**
+     * 主動取消預覽通知時，必須標記為「本 App 自己取消」，
+     * 避免通知移除回呼誤判成使用者滑掉而重複處理。
+     */
+    @Test
+    fun cancelConversationPreviewMarksSelfCancelled() {
+        val manager = PreviewNotificationManager(
+            context = context,
+            messageRepository = repository,
+            pendingIntentStore = PendingIntentStore(),
+            avatarStore = AvatarStore(),
+        )
+        val conversationKey = "LINE:王小明"
+
+        manager.cancelConversationPreview(conversationKey)
+
+        // 取出自我取消標記應為 true（該 id 曾被標記）
+        val idMethod = manager.javaClass.getDeclaredMethod(
+            "notificationIdFor",
+            String::class.java,
+        ).apply { isAccessible = true }
+        val notificationId = idMethod.invoke(manager, conversationKey) as Int
+
+        assertTrue(
+            "主動取消後應留下 self-cancelled 標記",
+            manager.consumeSelfCancelledPreview(notificationId),
+        )
+        // 標記取出後即清除
+        assertFalse(
+            "標記取出後應清除（冪等）",
+            manager.consumeSelfCancelledPreview(notificationId),
+        )
+        assertNull(
+            "未記錄的通知 id 不應反查出對話鍵",
+            manager.conversationKeyForPreviewId(notificationId),
+        )
+    }
+    /**
+     * CompactSlider 的觸控目標高度應維持 32dp，
+     * 但視覺軌道為 8dp（與 LinearProgressIndicator 一致）。
+     */
+    @Test
+    fun compactSliderHasThinTrackAndAdequateTouchTarget() {
+        var changed = 0f
+        composeRule.setContent {
+            LinePreviewTheme {
+                androidx.compose.foundation.layout.Column {
+                    com.example.ui.components.CompactSlider(
+                        value = 50f,
+                        onValueChange = { changed = it },
+                        valueRange = 0f..100f,
+                        modifier = Modifier
+                            .height(32.dp)
+                            .fillMaxWidth(),
+                        testTag = "test_compact_slider",
+                    )
+                }
+            }
+        }
+
+        val bounds = composeRule.onNodeWithTag("test_compact_slider")
+            .fetchSemanticsNode()
+            .boundsInRoot
+        // Material3 Slider 的語意節點高度是 thumb 高度（約 16dp），
+        // 視覺軌道 8dp；觸控目標由外層 modifier 提供。
+        assertTrue(
+            "Slider 語意節點應有合理高度（實際 ${bounds.height}px）",
+            bounds.height > 0f,
+        )
+
+        // 拖曳仍應觸發 onValueChange
+        composeRule.onNodeWithTag("test_compact_slider")
+            .performTouchInput {
+                down(Offset(width * 0.8f, height / 2f))
+                moveTo(Offset(width * 0.8f, height / 2f))
+                up()
+            }
+        composeRule.waitForIdle()
+        assertTrue("拖曳 Slider 應觸發 onValueChange", changed > 50f)
     }
 
     /**

@@ -110,6 +110,8 @@ fun BubbleSettingsScreen(
     onToggleHideInLandscape: (Boolean) -> Unit = {},
     /** 不顯示氣泡的 App 套件集合變更。 */
     onExcludedPackagesChange: (Set<String>) -> Unit = {},
+    /** 通知欄移除訊息時是否一併移除氣泡。 */
+    onToggleDismissOnNotificationRemoved: (Boolean) -> Unit = {},
     /** 是否已取得「使用量存取」權限（偵測前景 App 所需）。 */
     hasUsageAccess: Boolean = false,
     /** 前往系統設定開啟「使用量存取」授權。 */
@@ -349,7 +351,6 @@ fun BubbleSettingsScreen(
                                     BubbleSwipeAction.CLOSE_BUBBLE,
                                     BubbleSwipeAction.MARK_READ_AND_DISMISS,
                                     BubbleSwipeAction.OPEN_CHAT,
-                                    BubbleSwipeAction.OPEN_SOURCE_APP,
                                     BubbleSwipeAction.OPEN_PREVIEW_APP,
                                     -> {
                                         sandboxBubbleVisible = false
@@ -372,7 +373,6 @@ fun BubbleSettingsScreen(
                                     BubbleSwipeAction.CLOSE_BUBBLE,
                                     BubbleSwipeAction.MARK_READ_AND_DISMISS,
                                     BubbleSwipeAction.OPEN_CHAT,
-                                    BubbleSwipeAction.OPEN_SOURCE_APP,
                                     BubbleSwipeAction.OPEN_PREVIEW_APP,
                                     -> {
                                         sandboxBubbleVisible = false
@@ -393,7 +393,7 @@ fun BubbleSettingsScreen(
                             onTapMessageText = {
                                 // 點擊訊息框文字 → 進入該 App 的訊息記錄介面
                                 sandboxBubbleVisible = false
-                                onSandboxSwipeFeedback("點擊訊息框文字觸發「${BubbleSwipeAction.OPEN_SOURCE_APP.label}」")
+                                onSandboxSwipeFeedback("點擊訊息框文字觸發「${BubbleSwipeAction.OPEN_PREVIEW_APP.label}」")
                             },
                             onAutoHidden = {
                                 sandboxBubbleVisible = false
@@ -650,6 +650,31 @@ fun BubbleSettingsScreen(
                         checked = bubblePrefs.hideInLandscape,
                         onCheckedChange = onToggleHideInLandscape,
                         testTag = "switch_hide_in_landscape",
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // 通知欄移除訊息時，一併移除氣泡
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "移除通知欄訊息時一併移除氣泡",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = "在通知欄滑掉訊息後，對應的懸浮氣泡也一起消失。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    CompactSwitch(
+                        checked = bubblePrefs.dismissBubbleWhenNotificationRemoved,
+                        onCheckedChange = onToggleDismissOnNotificationRemoved,
+                        testTag = "switch_dismiss_bubble_on_notification_removed",
                     )
                 }
 

@@ -102,10 +102,37 @@ class MessageNotificationListenerService : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         val key = sbn?.key
         if (key != null) {
+            val app = applicationContext as? LinePreviewApp
             val signature = activeNotificationSignatures.remove(key)
             val wasSelfCancelled = selfCancelledNotificationKeys.remove(key)
 
-            // 來源 App 的通知被移除（使用者點擊進入 LINE／LINE WORKS，或手動滑掉）時，
+            // 情況一：本 App 自己的預覽通知被移除（使用者在通知欄滑掉我們的預覽）。
+            // 此時 activeNotificationSignatures 查不到（那裡只追蹤來源 App 通知），
+            // 必須改用「通知 id → 對話鍵」的對應表反查，才能一併移除氣泡。
+            if (sbn.packageName == packageName && app != null) {
+                val previewManager = app.previewNotificationManager
+                val previewConversationKey =
+                    previewManager.conversationKeyForPreviewId(sbn.id)
+                val selfCancelledPreview =
+                    previewManager.consumeSelfCancelledPreview(sbn.id)
+                if (!selfCancelledPreview && previewConversationKey != null) {
+                    serviceScope.launch {
+                        val dismissBubble = runCatching {
+                            app.preferencesRepository.preferencesFlow.first()
+                                .bubble.dismissBubbleWhenNotificationRemoved
+                        }.getOrDefault(true)
+                        if (dismissBubble) {
+                            runCatching {
+                                app.floatingBubbleOverlayController
+                                    .dismissBubble(previewConversationKey)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 情況二：來源 App（LINE／LINE WORKS）的通知被移除
+            //（使用者點擊進入 LINE／LINE WORKS，或手動滑掉）時，
             // 一併移除本 App 對應對話的預覽通知，避免通知列留下已讀取過的殘影。
             // 排除「本 App 主動取消」的情況（替換原始通知模式），否則會誤刪剛建立的預覽。
             if (PreviewNotificationCleanupPolicy.shouldClearPreview(
@@ -114,9 +141,24 @@ class MessageNotificationListenerService : NotificationListenerService() {
                     wasSelfCancelled = wasSelfCancelled,
                 )
             ) {
-                val app = applicationContext as? LinePreviewApp
+                val conversationKey = signature!!.conversationKey
                 runCatching {
-                    app?.previewNotificationManager?.cancelConversationPreview(signature!!.conversationKey)
+                    app?.previewNotificationManager?.cancelConversationPreview(conversationKey)
+                }
+                // 依使用者設定，決定是否一併移除懸浮氣泡。
+                // 通知被滑掉代表使用者已不想再看這則訊息，氣泡通常也該消失。
+                if (app != null) {
+                    serviceScope.launch {
+                        val dismissBubble = runCatching {
+                            app.preferencesRepository.preferencesFlow.first()
+                                .bubble.dismissBubbleWhenNotificationRemoved
+                        }.getOrDefault(true)
+                        if (dismissBubble) {
+                            runCatching {
+                                app.floatingBubbleOverlayController.dismissBubble(conversationKey)
+                            }
+                        }
+                    }
                 }
             }
         }

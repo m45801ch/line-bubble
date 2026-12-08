@@ -282,6 +282,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 設定「從通知欄移除訊息時，是否一併移除氣泡」。 */
+    fun setBubbleDismissOnNotificationRemoved(dismiss: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setBubbleDismissOnNotificationRemoved(dismiss)
+        }
+    }
+
     /**
      * 手動指派群組成員的頭像。     *
      * LINE 的群組通知不保證附帶成員個人頭像，因此提供手動設定；

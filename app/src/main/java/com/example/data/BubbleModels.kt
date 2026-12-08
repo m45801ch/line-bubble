@@ -15,8 +15,7 @@ enum class BubbleSwipeAction(
     val description: String,
 ) {
     CLOSE_BUBBLE("關閉小氣泡", "關閉此懸浮氣泡通知"),
-    OPEN_CHAT("進入聊天室", "直接開啟該傳送者的對話"),
-    OPEN_SOURCE_APP("進入該 APP 的訊息", "進入本 App 查閱歷史訊息紀錄"),
+    OPEN_CHAT("進入聊天室", "直接開啟LINE傳送者的對話"),
     OPEN_PREVIEW_APP("開啟預覽頁", "在 LINE 訊息預覽中查看完整對話"),
     MARK_READ_AND_DISMISS("標記已讀並關閉", "將對話標記為已讀並關閉氣泡"),
     TOGGLE_MESSAGE_PREVIEW("顯示／隱藏訊息", "切換氣泡旁的訊息內容顯示"),
@@ -44,7 +43,7 @@ data class BubblePreferences(
     val separateBubblesPerSender: Boolean = true,
     val tapAction: BubbleSwipeAction = BubbleSwipeAction.OPEN_CHAT,
     val swipeUpAction: BubbleSwipeAction = BubbleSwipeAction.CLOSE_BUBBLE,
-    val swipeDownAction: BubbleSwipeAction = BubbleSwipeAction.OPEN_SOURCE_APP,
+    val swipeDownAction: BubbleSwipeAction = BubbleSwipeAction.OPEN_PREVIEW_APP,
     val swipeLeftAction: BubbleSwipeAction = BubbleSwipeAction.TOGGLE_MESSAGE_PREVIEW,
     val swipeRightAction: BubbleSwipeAction = BubbleSwipeAction.MARK_READ_AND_DISMISS,
     val lastPositionXDp: Float? = null,
@@ -62,6 +61,12 @@ data class BubblePreferences(
      * 前景時不顯示懸浮氣泡。
      */
     val excludedPackages: Set<String> = emptySet(),
+    /**
+     * 從通知欄移除訊息時，是否一併移除對應的懸浮氣泡。
+     *
+     * true = 通知被滑掉後氣泡也消失（預設，符合直覺）。
+     */
+    val dismissBubbleWhenNotificationRemoved: Boolean = true,
 ) {
     fun actionFor(direction: SwipeDirection): BubbleSwipeAction = when (direction) {
         SwipeDirection.UP -> swipeUpAction

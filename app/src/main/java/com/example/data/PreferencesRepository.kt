@@ -178,6 +178,8 @@ class PreferencesRepository(private val context: Context) {
         val BUBBLE_LAST_POS_Y_DP = floatPreferencesKey("bubble_last_pos_y_dp")
         val BUBBLE_HIDE_IN_LANDSCAPE = booleanPreferencesKey("bubble_hide_in_landscape")
         val BUBBLE_EXCLUDED_PACKAGES = stringSetPreferencesKey("bubble_excluded_packages")
+        val BUBBLE_DISMISS_ON_NOTIFICATION_REMOVED =
+            booleanPreferencesKey("bubble_dismiss_on_notification_removed")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.settingsDataStore.data.map { prefs ->
@@ -260,13 +262,15 @@ class PreferencesRepository(private val context: Context) {
                 separateBubblesPerSender = prefs[Keys.BUBBLE_SEPARATE_PER_SENDER] ?: true,
                 tapAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_TAP_ACTION], BubbleSwipeAction.OPEN_CHAT),
                 swipeUpAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_SWIPE_UP], BubbleSwipeAction.CLOSE_BUBBLE),
-                swipeDownAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_SWIPE_DOWN], BubbleSwipeAction.OPEN_SOURCE_APP),
+                swipeDownAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_SWIPE_DOWN], BubbleSwipeAction.OPEN_PREVIEW_APP),
                 swipeLeftAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_SWIPE_LEFT], BubbleSwipeAction.TOGGLE_MESSAGE_PREVIEW),
                 swipeRightAction = BubbleSwipeAction.fromName(prefs[Keys.BUBBLE_SWIPE_RIGHT], BubbleSwipeAction.MARK_READ_AND_DISMISS),
                 lastPositionXDp = prefs[Keys.BUBBLE_LAST_POS_X_DP],
                 lastPositionYDp = prefs[Keys.BUBBLE_LAST_POS_Y_DP],
                 hideInLandscape = prefs[Keys.BUBBLE_HIDE_IN_LANDSCAPE] ?: true,
                 excludedPackages = prefs[Keys.BUBBLE_EXCLUDED_PACKAGES] ?: emptySet(),
+                dismissBubbleWhenNotificationRemoved =
+                    prefs[Keys.BUBBLE_DISMISS_ON_NOTIFICATION_REMOVED] ?: true,
             ),
         )
     }
@@ -478,5 +482,12 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setBubbleExcludedPackages(packages: Set<String>) {
         val cleaned = packages.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         context.settingsDataStore.edit { it[Keys.BUBBLE_EXCLUDED_PACKAGES] = cleaned }
+    }
+
+    /** 設定「從通知欄移除訊息時，是否一併移除氣泡」。 */
+    suspend fun setBubbleDismissOnNotificationRemoved(dismiss: Boolean) {
+        context.settingsDataStore.edit {
+            it[Keys.BUBBLE_DISMISS_ON_NOTIFICATION_REMOVED] = dismiss
+        }
     }
 }
