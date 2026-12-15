@@ -501,6 +501,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { preferencesRepository.setQuietPreviewEnabled(enabled) }
     }
 
+    fun setOpenPreviewNotificationInApp(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setOpenPreviewNotificationInApp(enabled)
+        }
+    }
+
     fun setKeepOriginalNotification(keep: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setKeepOriginalNotification(keep)

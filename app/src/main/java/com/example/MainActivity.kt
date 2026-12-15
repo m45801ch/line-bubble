@@ -691,6 +691,8 @@ fun LinePreviewRoot(
                                             onToggleCaptureGroups = viewModel::setCaptureGroupsEnabled,
                                             onToggleStackedNotification = viewModel::setShowStackedNotificationEnabled,
                                             onToggleQuietPreview = viewModel::setQuietPreviewEnabled,
+                                            onToggleOpenPreviewNotificationInApp =
+                                                viewModel::setOpenPreviewNotificationInApp,
                                             onToggleKeepOriginalNotification = viewModel::setKeepOriginalNotification,
                                             onToggleReplaceOriginalNotification = viewModel::setReplaceOriginalNotification,
                                             onToggleReplaceWithSound = viewModel::setReplaceWithSoundEnabled,
@@ -890,6 +892,8 @@ fun LinePreviewRoot(
                                     onToggleCaptureGroups = viewModel::setCaptureGroupsEnabled,
                                     onToggleStackedNotification = viewModel::setShowStackedNotificationEnabled,
                                     onToggleQuietPreview = viewModel::setQuietPreviewEnabled,
+                                    onToggleOpenPreviewNotificationInApp =
+                                        viewModel::setOpenPreviewNotificationInApp,
                                     onToggleKeepOriginalNotification = viewModel::setKeepOriginalNotification,
                                     onToggleReplaceOriginalNotification = viewModel::setReplaceOriginalNotification,
                                     onToggleReplaceWithSound = viewModel::setReplaceWithSoundEnabled,

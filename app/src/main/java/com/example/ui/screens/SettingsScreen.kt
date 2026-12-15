@@ -105,6 +105,7 @@ fun SettingsScreen(
     onToggleCaptureGroups: (Boolean) -> Unit,
     onToggleStackedNotification: (Boolean) -> Unit,
     onToggleQuietPreview: (Boolean) -> Unit,
+    onToggleOpenPreviewNotificationInApp: (Boolean) -> Unit,
     onToggleKeepOriginalNotification: (Boolean) -> Unit,
     onToggleReplaceOriginalNotification: (Boolean) -> Unit,
     onToggleReplaceWithSound: (Boolean) -> Unit,
@@ -884,6 +885,32 @@ fun SettingsScreen(
                         enabled = !uiState.preferences.replaceOriginalNotification,
                         onCheckedChange = onToggleQuietPreview,
                         testTag = "switch_quiet_preview",
+                    )
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "點擊預覽通知開啟本 App",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HelpIconButton(
+                        title = "點擊預覽通知開啟本 App",
+                        description = "開啟後，點擊本 App 的預覽通知會直接進入該對話的本機預覽頁；關閉時會嘗試開啟原版 LINE 對話。原版 LINE 通知不受影響。",
+                        testTag = "help_open_preview_in_app",
+                    )
+                    CompactSwitch(
+                        checked = uiState.preferences.openPreviewNotificationInApp,
+                        onCheckedChange = onToggleOpenPreviewNotificationInApp,
+                        testTag = "switch_open_preview_in_app",
                     )
                 }
             }

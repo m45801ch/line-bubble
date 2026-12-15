@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.graphics.toArgb
@@ -5895,6 +5896,7 @@ class ExampleRobolectricTest {
                     onToggleCaptureGroups = {},
                     onToggleStackedNotification = {},
                     onToggleQuietPreview = {},
+                    onToggleOpenPreviewNotificationInApp = {},
                     onToggleKeepOriginalNotification = {},
                     onToggleReplaceOriginalNotification = {},
                     onToggleReplaceWithSound = {},
@@ -5960,6 +5962,7 @@ class ExampleRobolectricTest {
                     onToggleCaptureGroups = {},
                     onToggleStackedNotification = {},
                     onToggleQuietPreview = {},
+                    onToggleOpenPreviewNotificationInApp = {},
                     onToggleKeepOriginalNotification = {},
                     onToggleReplaceOriginalNotification = {},
                     onToggleReplaceWithSound = {},
@@ -6311,6 +6314,7 @@ class ExampleRobolectricTest {
                     onToggleCaptureGroups = {},
                     onToggleStackedNotification = {},
                     onToggleQuietPreview = {},
+                    onToggleOpenPreviewNotificationInApp = {},
                     onToggleKeepOriginalNotification = {},
                     onToggleReplaceOriginalNotification = {},
                     onToggleReplaceWithSound = {},
@@ -6345,6 +6349,54 @@ class ExampleRobolectricTest {
         assertEquals(lineBounds.height, worksBounds.height, 1.0f)
         // ... and the WORKS button sits on its own row below the LINE button.
         assertEquals(true, worksBounds.top >= lineBounds.bottom)
+    }
+
+    @Test
+    fun openPreviewNotificationSwitchDefaultsOnAndEmitsToggledValue() {
+        var toggled: Boolean? = null
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                SettingsScreen(
+                    uiState = MainUiState(),
+                    onToggleCaptureLine = {},
+                    onToggleCaptureLineWorks = {},
+                    onToggleCaptureGroups = {},
+                    onToggleStackedNotification = {},
+                    onToggleQuietPreview = {},
+                    onToggleOpenPreviewNotificationInApp = { toggled = it },
+                    onToggleKeepOriginalNotification = {},
+                    onToggleReplaceOriginalNotification = {},
+                    onToggleReplaceWithSound = {},
+                    onChangeReplaceSoundMode = {},
+                    onPickSystemNotificationSound = {},
+                    onResetSystemNotificationSound = {},
+                    onRefreshCapturedSounds = {},
+                    onPreviewCurrentSound = {},
+                    onHistoryRetentionChange = {},
+                    onRetentionScopeChange = { _, _ -> },
+                    onMaxRetainedMessagesChange = {},
+                    onMaxRetainedMessagesScopeChange = { _, _ -> },
+                    onPurgeExpiredNow = {},
+                    onThemeModeChange = {},
+                    onRequestNotificationAccess = {},
+                    onRequestPostNotification = {},
+                    onTriggerLineTestBurst = {},
+                    onTriggerWorksTestBurst = {},
+                    onClearAllHistory = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_lazy_column").performScrollToIndex(2)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("switch_open_preview_in_app")
+            .performScrollTo()
+            .assertIsOn()
+            .performClick()
+
+        assertEquals("點擊開關應回傳 false", false, toggled)
     }
 
     @Test
