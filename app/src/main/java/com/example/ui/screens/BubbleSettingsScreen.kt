@@ -90,6 +90,8 @@ fun BubbleSettingsScreen(
     onRequestOverlayPermission: () -> Unit,
     onToggleBubbleEnabled: (Boolean) -> Unit,
     onToggleShowMessageContent: (Boolean) -> Unit,
+    /** 氣泡顯示最近未讀訊息則數（1～10）。 */
+    onRecentMessageCountChange: (Int) -> Unit = {},
     onMessageAutoHideSecondsChange: (Int) -> Unit,
     onBubbleSizeChange: (Int) -> Unit,
     onOpacityChange: (Int) -> Unit,
@@ -593,6 +595,48 @@ fun BubbleSettingsScreen(
                                 onMessageAutoHideSecondsChange(sec)
                             },
                         )
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                        )
+
+                        // 氣泡顯示最近幾則未讀訊息（1～10 則）
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "氣泡顯示最近未讀訊息則數",
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            HelpIconButton(
+                                title = "氣泡顯示最近未讀訊息則數",
+                                description = "設定懸浮氣泡與 App 內氣泡一次顯示幾則最近的未讀訊息（1～10 則，預設 3 則）。每則訊息都會完整顯示；內容太長時可在訊息框內上下滑動查看。",
+                                testTag = "help_recent_message_count",
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            for (count in BubblePreferences.MIN_RECENT_MESSAGE_COUNT..BubblePreferences.MAX_RECENT_MESSAGE_COUNT) {
+                                FilterChip(
+                                    selected = bubblePrefs.recentMessageCount == count,
+                                    onClick = {
+                                        sandboxResetKey++
+                                        onRecentMessageCountChange(count)
+                                    },
+                                    label = { Text("$count 則") },
+                                    modifier = Modifier.testTag("recent_message_count_$count"),
+                                )
+                            }
+                        }
                     }
                 }
 

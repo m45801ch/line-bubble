@@ -67,6 +67,12 @@ data class BubblePreferences(
      * true = 通知被滑掉後氣泡也消失（預設，符合直覺）。
      */
     val dismissBubbleWhenNotificationRemoved: Boolean = true,
+    /**
+     * 氣泡中最多顯示幾則最近未讀訊息。
+     *
+     * 可設定 1～[MAX_RECENT_MESSAGE_COUNT] 則，預設 3 則。
+     */
+    val recentMessageCount: Int = DEFAULT_RECENT_MESSAGE_COUNT,
 ) {
     fun actionFor(direction: SwipeDirection): BubbleSwipeAction = when (direction) {
         SwipeDirection.UP -> swipeUpAction
@@ -77,6 +83,9 @@ data class BubblePreferences(
 
     companion object {
         const val MAX_TIMER_SECONDS = 3600
+        const val DEFAULT_RECENT_MESSAGE_COUNT = 3
+        const val MIN_RECENT_MESSAGE_COUNT = 1
+        const val MAX_RECENT_MESSAGE_COUNT = 10
 
         fun splitHms(totalSeconds: Int): Triple<Int, Int, Int> {
             val clamped = totalSeconds.coerceIn(0, MAX_TIMER_SECONDS)

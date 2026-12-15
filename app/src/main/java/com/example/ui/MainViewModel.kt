@@ -614,6 +614,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { preferencesRepository.setBubbleShowMessageContent(enabled) }
     }
 
+    fun setBubbleRecentMessageCount(count: Int) {
+        viewModelScope.launch { preferencesRepository.setBubbleRecentMessageCount(count) }
+    }
+
     fun setBubbleMessageAutoHideSeconds(seconds: Int) {
         viewModelScope.launch { preferencesRepository.setBubbleMessageAutoHideSeconds(seconds) }
     }

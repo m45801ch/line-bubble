@@ -22,9 +22,11 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.View.OnTouchListener
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import com.example.data.AppSource
 import com.example.data.BubblePreferences
@@ -37,6 +39,23 @@ data class BubbleMessageLine(
     val subSender: String?,
     val message: String,
 )
+
+/** 限制最大高度的 ScrollView；內容未超過時維持原高度，超過時可在框內滑動。 */
+private class MaxHeightScrollView(
+    context: Context,
+    private val maxHeightProvider: () -> Int,
+) : ScrollView(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val maxH = maxHeightProvider().coerceAtLeast(0)
+        val mode = MeasureSpec.getMode(heightMeasureSpec)
+        val size = MeasureSpec.getSize(heightMeasureSpec)
+        val capped = when (mode) {
+            MeasureSpec.UNSPECIFIED -> MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST)
+            else -> MeasureSpec.makeMeasureSpec(minOf(size, maxH), mode)
+        }
+        super.onMeasure(widthMeasureSpec, capped)
+    }
+}
 
 data class ActiveBubbleState(
     val conversationKey: String,
@@ -71,6 +90,10 @@ class BubbleOverlayView(
     private val onTapEdgeHandle: () -> Unit,
     private val onInteractionStart: () -> Unit,
     private val onInteractionCancel: () -> Unit,
+    /** 手指按住訊息文字時呼叫（暫停隱藏與變透明）。 */
+    private val onMessageHoldStart: () -> Unit = {},
+    /** 手指離開訊息文字時呼叫（恢復計時）。 */
+    private val onMessageHoldEnd: () -> Unit = {},
 ) : FrameLayout(context) {
 
     private var currentPrefs = BubblePreferences()
@@ -91,6 +114,33 @@ class BubbleOverlayView(
     private val senderTextView: TextView
     private val historyContainer: LinearLayout
     private val messageTextView: TextView
+    private val messageBody: LinearLayout
+    private val messageScroll: MaxHeightScrollView
+
+    // 手指按住訊息框時通知外層暫停計時；短按照常觸發點擊，長按放開則不觸發點擊。
+    private var messageDownTimeMs = 0L
+    private val holdTouchListener = OnTouchListener { v, event ->
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                messageDownTimeMs = System.currentTimeMillis()
+                onMessageHoldStart()
+                false
+            }
+            MotionEvent.ACTION_UP -> {
+                onMessageHoldEnd()
+                val longPress = System.currentTimeMillis() - messageDownTimeMs >= ViewConfiguration.getLongPressTimeout()
+                if (longPress) {
+                    v.isPressed = false
+                }
+                longPress
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                onMessageHoldEnd()
+                false
+            }
+            else -> false
+        }
+    }
     private val actionHintView: TextView
     private val edgeAvatarView: DockedEdgeAvatarView
 
@@ -185,6 +235,7 @@ class BubbleOverlayView(
             // 沒有這裡的攔截時，點擊卡片空白處會冒泡到外層觸發 onTapBubble（開啟 LINE 聊天室）。
             isClickable = true
             setOnClickListener { onTapMessageText() }
+            setOnTouchListener(holdTouchListener)
         }
 
         senderTextView = TextView(context).apply {
@@ -198,19 +249,21 @@ class BubbleOverlayView(
             // 若不攔截，事件會冒泡到外層觸發 onTapBubble（開啟 LINE 聊天室）。
             isClickable = true
             setOnClickListener { onTapMessageText() }
+            setOnTouchListener(holdTouchListener)
         }
 
         messageTextView = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(if (isDark) 0xFFE2E8F0.toInt() else 0xFF1E293B.toInt())
-            // 允許最多 8 行，讓多行訊息（例如含連結的通知）能完整顯示；
-            // 只有超過 8 行的超長訊息才會截斷。
-            maxLines = 8
-            ellipsize = TextUtils.TruncateAt.END
+            // 不限制行數，超長訊息也能完整顯示；
+            // 內容超過訊息框高度時可在框內上下滑動。
+            maxLines = Int.MAX_VALUE
+            ellipsize = null
             maxWidth = (280 * density).toInt()
             // 點擊訊息框文字 → 進入該 App 的訊息記錄（與點擊頭像/氣泡本體不同）
             isClickable = true
             setOnClickListener { onTapMessageText() }
+            setOnTouchListener(holdTouchListener)
         }
 
         messageCard.addView(senderTextView)
@@ -218,14 +271,17 @@ class BubbleOverlayView(
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        messageCard.addView(
+        messageBody = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        messageBody.addView(
             historyContainer,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
-        messageCard.addView(
+        messageBody.addView(
             messageTextView,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -233,6 +289,27 @@ class BubbleOverlayView(
             ).apply {
                 topMargin = (2 * density).toInt()
             },
+        )
+        messageScroll = MaxHeightScrollView(context) {
+            // 最多佔螢幕高度的 55%，超過時可在框內上下滑動查看完整內容。
+            (resources.displayMetrics.heightPixels * 0.55f).toInt()
+        }.apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = false
+            addView(
+                messageBody,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        messageCard.addView(
+            messageScroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
         )
 
         bubbleRow.addView(
@@ -384,11 +461,12 @@ class BubbleOverlayView(
                 val lineView = TextView(context).apply {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     setTextColor(if (isDark) 0xFFE2E8F0.toInt() else 0xFF1E293B.toInt())
-                    maxLines = 8
-                    ellipsize = TextUtils.TruncateAt.END
+                    maxLines = Int.MAX_VALUE
+                    ellipsize = null
                     maxWidth = (280 * density).toInt()
                     isClickable = true
                     setOnClickListener { onTapMessageText() }
+                    setOnTouchListener(holdTouchListener)
                     text = styledMessageText(line.subSender, line.message, isDark)
                 }
                 historyContainer.addView(

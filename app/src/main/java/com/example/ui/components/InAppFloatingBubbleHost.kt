@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -29,6 +31,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Groups
@@ -220,6 +224,7 @@ fun InteractiveFloatingBubble(
         preferences.showMessageContent,
     ) { mutableStateOf(false) }
     var isFaded by remember(state.conversationKey, state.timestamp) { mutableStateOf(false) }
+    var isHoldingMessage by remember(state.conversationKey, state.timestamp) { mutableStateOf(false) }
     var timerResetTick by remember { mutableIntStateOf(0) }
     var measuredWidthPx by remember { mutableIntStateOf(0) }
     var measuredHeightPx by remember { mutableIntStateOf(0) }
@@ -281,9 +286,10 @@ fun InteractiveFloatingBubble(
         state.isEdgeDocked,
         preferences.fadeAfterSeconds,
         timerResetTick,
+        isHoldingMessage,
     ) {
         isFaded = false
-        if (!state.isEdgeDocked && preferences.fadeAfterSeconds > 0) {
+        if (!isHoldingMessage && !state.isEdgeDocked && preferences.fadeAfterSeconds > 0) {
             delay(preferences.fadeAfterSeconds * 1000L)
             isFaded = true
         }
@@ -297,9 +303,10 @@ fun InteractiveFloatingBubble(
         baseShowMsg,
         preferences.messageAutoHideSeconds,
         timerResetTick,
+        isHoldingMessage,
     ) {
         isMessageHiddenByTimer = false
-        if (!state.isEdgeDocked && baseShowMsg && preferences.messageAutoHideSeconds > 0) {
+        if (!isHoldingMessage && !state.isEdgeDocked && baseShowMsg && preferences.messageAutoHideSeconds > 0) {
             delay(preferences.messageAutoHideSeconds * 1000L)
             isMessageHiddenByTimer = true
         }
@@ -313,8 +320,9 @@ fun InteractiveFloatingBubble(
         preferences.edgeDockEnabled,
         preferences.edgeDockIdleSeconds,
         timerResetTick,
+        isHoldingMessage,
     ) {
-        if (preferences.edgeDockEnabled && !state.isEdgeDocked && preferences.edgeDockIdleSeconds > 0) {
+        if (!isHoldingMessage && preferences.edgeDockEnabled && !state.isEdgeDocked && preferences.edgeDockIdleSeconds > 0) {
             delay(preferences.edgeDockIdleSeconds * 1000L)
             val dockRight = (clampedX + outerSizeDp / 2f) > (maxContainerWidthDp / 2f)
             onEdgeDock(dockRight)
@@ -327,8 +335,9 @@ fun InteractiveFloatingBubble(
         state.timestamp,
         preferences.autoHideSeconds,
         timerResetTick,
+        isHoldingMessage,
     ) {
-        if (preferences.autoHideSeconds > 0) {
+        if (!isHoldingMessage && preferences.autoHideSeconds > 0) {
             delay(preferences.autoHideSeconds * 1000L)
             onAutoHidden()
         }
@@ -336,7 +345,7 @@ fun InteractiveFloatingBubble(
 
     val targetAlpha = when {
         state.isEdgeDocked -> (preferences.dockedOpacityPercent / 100f).coerceIn(0.15f, 1f)
-        isDragging || isTouching || isRepositioning -> (preferences.bubbleOpacityPercent / 100f).coerceIn(0.2f, 1f)
+        isDragging || isTouching || isRepositioning || isHoldingMessage -> (preferences.bubbleOpacityPercent / 100f).coerceIn(0.2f, 1f)
         isFaded -> (preferences.fadedOpacityPercent / 100f).coerceIn(0.1f, 0.9f)
         else -> (preferences.bubbleOpacityPercent / 100f).coerceIn(0.2f, 1f)
     }
@@ -666,7 +675,18 @@ fun InteractiveFloatingBubble(
                                 .padding(horizontal = 13.dp, vertical = 9.dp)
                                 // 整張訊息卡（含傳送者名稱與訊息內容）都可點擊，
                                 // 點擊後進入本 App 的聊天記錄，而不是跳回 LINE 聊天室。
-                                .clickable(onClick = onTapMessageText),
+                                .clickable(onClick = onTapMessageText)
+                                .pointerInput(state.conversationKey, state.timestamp) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        isHoldingMessage = true
+                                        try {
+                                            waitForUpOrCancellation()
+                                        } finally {
+                                            isHoldingMessage = false
+                                        }
+                                    }
+                                },
                         ) {
                             Text(
                                 text = if (isGroupBubble) {
@@ -691,28 +711,35 @@ fun InteractiveFloatingBubble(
                             } else {
                                 BubbleSenderNameLight
                             }
-                            messageLines.forEachIndexed { index, line ->
-                                if (index > 0) {
-                                    Spacer(modifier = Modifier.height(2.dp))
+                            // 訊息內容超過高度上限時可在框內上下滑動，不截斷。
+                            Column(
+                                modifier = Modifier
+                                    .heightIn(max = 360.dp)
+                                    .verticalScroll(rememberScrollState()),
+                            ) {
+                                messageLines.forEachIndexed { index, line ->
+                                    if (index > 0) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                    }
+                                    // 群組訊息把「發送者名稱：」前綴以橘色標示，
+                                    // 與後方訊息內容的深色文字明顯區隔，一眼分辨誰說的、說了什麼。
+                                    Text(
+                                        text = buildBubbleMessageText(
+                                            subSender = line.subSender,
+                                            message = line.message,
+                                            senderNameColor = senderNameColor,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = Int.MAX_VALUE,
+                                        overflow = TextOverflow.Clip,
+                                        modifier = if (index == messageLines.lastIndex) {
+                                            Modifier.testTag("bubble_message_text")
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
                                 }
-                                // 群組訊息把「發送者名稱：」前綴以橘色標示，
-                                // 與後方訊息內容的深色文字明顯區隔，一眼分辨誰說的、說了什麼。
-                                Text(
-                                    text = buildBubbleMessageText(
-                                        subSender = line.subSender,
-                                        message = line.message,
-                                        senderNameColor = senderNameColor,
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 8,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = if (index == messageLines.lastIndex) {
-                                        Modifier.testTag("bubble_message_text")
-                                    } else {
-                                        Modifier
-                                    },
-                                )
                             }
                         }
                     }

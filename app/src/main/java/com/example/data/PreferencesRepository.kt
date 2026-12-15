@@ -183,6 +183,7 @@ class PreferencesRepository(private val context: Context) {
         val BUBBLE_EXCLUDED_PACKAGES = stringSetPreferencesKey("bubble_excluded_packages")
         val BUBBLE_DISMISS_ON_NOTIFICATION_REMOVED =
             booleanPreferencesKey("bubble_dismiss_on_notification_removed")
+        val BUBBLE_RECENT_MESSAGE_COUNT = intPreferencesKey("bubble_recent_message_count")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.settingsDataStore.data.map { prefs ->
@@ -276,6 +277,12 @@ class PreferencesRepository(private val context: Context) {
                 excludedPackages = prefs[Keys.BUBBLE_EXCLUDED_PACKAGES] ?: emptySet(),
                 dismissBubbleWhenNotificationRemoved =
                     prefs[Keys.BUBBLE_DISMISS_ON_NOTIFICATION_REMOVED] ?: true,
+                recentMessageCount = (prefs[Keys.BUBBLE_RECENT_MESSAGE_COUNT]
+                    ?: BubblePreferences.DEFAULT_RECENT_MESSAGE_COUNT)
+                    .coerceIn(
+                        BubblePreferences.MIN_RECENT_MESSAGE_COUNT,
+                        BubblePreferences.MAX_RECENT_MESSAGE_COUNT,
+                    ),
             ),
         )
     }
@@ -416,6 +423,15 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setBubbleShowMessageContent(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.BUBBLE_SHOW_MESSAGE] = enabled }
+    }
+
+    suspend fun setBubbleRecentMessageCount(count: Int) {
+        context.settingsDataStore.edit {
+            it[Keys.BUBBLE_RECENT_MESSAGE_COUNT] = count.coerceIn(
+                BubblePreferences.MIN_RECENT_MESSAGE_COUNT,
+                BubblePreferences.MAX_RECENT_MESSAGE_COUNT,
+            )
+        }
     }
 
     suspend fun setBubbleMessageAutoHideSeconds(seconds: Int) {

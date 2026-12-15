@@ -155,7 +155,7 @@ class FloatingBubbleOverlayController(
         }.getOrDefault(false)
         if (suppressBubble) return
 
-        val recent = messageRepository.getRecentMessagesForNotification(conversationKey, limit = 10)
+        val recent = messageRepository.getRecentMessagesForNotification(conversationKey, limit = 50)
         val latest = recent.lastOrNull() ?: return
         val unreadCount = messageRepository.getUnreadCountForConversation(conversationKey).coerceAtLeast(1)
         val isGroupChat = recent.any { it.isGroupChat || !it.subSender.isNullOrBlank() }
@@ -165,9 +165,13 @@ class FloatingBubbleOverlayController(
         // - 個人：該聯絡人的大頭貼。
         val avatarForBubble = avatarStore.get(conversationKey)
 
-        // 氣泡列出尚未讀取的最近幾則訊息（最多 3 則），
+        // 氣泡列出尚未讀取的最近幾則訊息，則數由設定決定（1～10 則，預設 3 則），
         // 讓同一時間進來的多則訊息都能在氣泡中完整看到。
-        val recentUnread = recent.filter { !it.isRead }.takeLast(3)
+        val maxRecentMessages = prefs.recentMessageCount.coerceIn(
+            BubblePreferences.MIN_RECENT_MESSAGE_COUNT,
+            BubblePreferences.MAX_RECENT_MESSAGE_COUNT,
+        )
+        val recentUnread = recent.filter { !it.isRead }.takeLast(maxRecentMessages)
         val bubbleMessages = (recentUnread.ifEmpty { listOf(latest) })
             .map { BubbleMessageLine(subSender = it.subSender, message = it.messageText) }
 
@@ -642,6 +646,15 @@ class FloatingBubbleOverlayController(
                 managed.view.animate().alpha(activePrefs.bubbleOpacityPercent / 100f).setDuration(120L).start()
             },
             onInteractionCancel = {
+                scheduleTimers(managed, activePrefs)
+            },
+            onMessageHoldStart = {
+                // 手指按住訊息文字期間：停止所有計時，並恢復為設定的不透明度（不變透明、不隱藏）。
+                cancelTimers(managed)
+                managed.view.animate().alpha(activePrefs.bubbleOpacityPercent / 100f).setDuration(120L).start()
+            },
+            onMessageHoldEnd = {
+                // 手指離開後重新開始計時，依設定隱藏或變透明。
                 scheduleTimers(managed, activePrefs)
             },
         )
