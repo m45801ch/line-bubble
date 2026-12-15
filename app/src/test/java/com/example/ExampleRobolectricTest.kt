@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -6397,6 +6398,51 @@ class ExampleRobolectricTest {
             .performClick()
 
         assertEquals("點擊開關應回傳 false", false, toggled)
+    }
+
+    @Test
+    fun openPreviewNotificationSwitchReflectsOffPreference() {
+        composeRule.setContent {
+            LinePreviewTheme {
+                SettingsScreen(
+                    uiState = MainUiState(
+                        preferences = UserPreferences(openPreviewNotificationInApp = false),
+                    ),
+                    onToggleCaptureLine = {},
+                    onToggleCaptureLineWorks = {},
+                    onToggleCaptureGroups = {},
+                    onToggleStackedNotification = {},
+                    onToggleQuietPreview = {},
+                    onToggleOpenPreviewNotificationInApp = {},
+                    onToggleKeepOriginalNotification = {},
+                    onToggleReplaceOriginalNotification = {},
+                    onToggleReplaceWithSound = {},
+                    onChangeReplaceSoundMode = {},
+                    onPickSystemNotificationSound = {},
+                    onResetSystemNotificationSound = {},
+                    onRefreshCapturedSounds = {},
+                    onPreviewCurrentSound = {},
+                    onHistoryRetentionChange = {},
+                    onRetentionScopeChange = { _, _ -> },
+                    onMaxRetainedMessagesChange = {},
+                    onMaxRetainedMessagesScopeChange = { _, _ -> },
+                    onPurgeExpiredNow = {},
+                    onThemeModeChange = {},
+                    onRequestNotificationAccess = {},
+                    onRequestPostNotification = {},
+                    onTriggerLineTestBurst = {},
+                    onTriggerWorksTestBurst = {},
+                    onClearAllHistory = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_lazy_column").performScrollToIndex(2)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("switch_open_preview_in_app")
+            .performScrollTo()
+            .assertIsOff()
     }
 
     @Test

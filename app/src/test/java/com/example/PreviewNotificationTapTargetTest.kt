@@ -103,6 +103,43 @@ class PreviewNotificationTapTargetTest {
     }
 
     @Test
+    fun openInAppTrueIgnoresCapturedLineShortcut() = runTest {
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "王小明")
+        val store = PendingIntentStore()
+        store.put(
+            key,
+            PendingIntent.getActivity(
+                context,
+                4242,
+                Intent(context, MainActivity::class.java)
+                    .setAction("com.example.test.LINE_SHORTCUT"),
+                PendingIntent.FLAG_IMMUTABLE,
+            ),
+        )
+
+        val notification = postPreview(key = key, store = store, openInApp = true)
+
+        val pendingIntent = notification.contentIntent
+        assertNotNull("預覽通知必須有 contentIntent", pendingIntent)
+        val saved = shadowOf(pendingIntent).savedIntent
+
+        assertEquals(
+            "開啟開關時應忽略 LINE 捷徑並指向本 App",
+            MainActivity::class.java.name,
+            saved.component?.className,
+        )
+        assertEquals(
+            "開啟開關時不應帶有 LINE 捷徑的 action",
+            null,
+            saved.action,
+        )
+        assertEquals(
+            key,
+            saved.getStringExtra(MainActivity.EXTRA_CONVERSATION_KEY),
+        )
+    }
+
+    @Test
     fun openInAppFalseUsesCapturedLineShortcut() = runTest {
         val key = MessageRepository.buildConversationKey(AppSource.LINE, "王小明")
         val store = PendingIntentStore()
