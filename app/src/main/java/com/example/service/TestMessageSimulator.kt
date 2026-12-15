@@ -92,6 +92,7 @@ class TestMessageSimulator(
                 conversationKey = key,
                 quietPreview = useQuiet,
                 alertSoundUri = alertSoundUri,
+                openInApp = prefs.openPreviewNotificationInApp,
             )
         }
         if (triggerBubble && prefs.bubble.bubbleEnabled) {
@@ -166,6 +167,7 @@ class TestMessageSimulator(
                 conversationKey = key,
                 quietPreview = useQuiet,
                 alertSoundUri = alertSoundUri,
+                openInApp = prefs.openPreviewNotificationInApp,
             )
         }
         if (triggerBubble && prefs.bubble.bubbleEnabled) {

@@ -80,4 +80,110 @@ class PreviewNotificationTapTargetTest {
             prefsRepo.preferencesFlow.first().openPreviewNotificationInApp,
         )
     }
+
+    @Test
+    fun openInAppTruePointsPreviewNotificationAtAppDetail() = runTest {
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "王小明")
+        val notification = postPreview(key = key, store = PendingIntentStore(), openInApp = true)
+
+        val pendingIntent = notification.contentIntent
+        assertNotNull("預覽通知必須有 contentIntent", pendingIntent)
+        val saved = shadowOf(pendingIntent).savedIntent
+
+        assertEquals(
+            "應指向本 App 的 MainActivity",
+            MainActivity::class.java.name,
+            saved.component?.className,
+        )
+        assertEquals(
+            "應帶入該對話的 conversationKey",
+            key,
+            saved.getStringExtra(MainActivity.EXTRA_CONVERSATION_KEY),
+        )
+    }
+
+    @Test
+    fun openInAppFalseUsesCapturedLineShortcut() = runTest {
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "王小明")
+        val store = PendingIntentStore()
+        store.put(
+            key,
+            PendingIntent.getActivity(
+                context,
+                4242,
+                Intent(context, MainActivity::class.java)
+                    .setAction("com.example.test.LINE_SHORTCUT"),
+                PendingIntent.FLAG_IMMUTABLE,
+            ),
+        )
+
+        val notification = postPreview(key = key, store = store, openInApp = false)
+
+        val pendingIntent = notification.contentIntent
+        assertNotNull("預覽通知必須有 contentIntent", pendingIntent)
+        val saved = shadowOf(pendingIntent).savedIntent
+
+        assertEquals(
+            "關閉開關時應使用擷取到的 LINE 捷徑",
+            "com.example.test.LINE_SHORTCUT",
+            saved.action,
+        )
+    }
+
+    @Test
+    fun openInAppFalseFallsBackToAppDetailWithoutLineShortcut() = runTest {
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "王小明")
+        val notification = postPreview(key = key, store = PendingIntentStore(), openInApp = false)
+
+        val pendingIntent = notification.contentIntent
+        assertNotNull("預覽通知必須有 contentIntent", pendingIntent)
+        val saved = shadowOf(pendingIntent).savedIntent
+
+        assertEquals(
+            "沒有 LINE 捷徑時應退回本 App",
+            MainActivity::class.java.name,
+            saved.component?.className,
+        )
+        assertEquals(
+            key,
+            saved.getStringExtra(MainActivity.EXTRA_CONVERSATION_KEY),
+        )
+    }
+
+    private suspend fun postPreview(
+        key: String,
+        store: PendingIntentStore,
+        openInApp: Boolean,
+    ): Notification {
+        repository.recordIncomingBatch(
+            key,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "王小明",
+                    messageText = "測試訊息",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = System.currentTimeMillis(),
+                ),
+            ),
+        )
+
+        val manager = PreviewNotificationManager(
+            context = context,
+            messageRepository = repository,
+            pendingIntentStore = store,
+            avatarStore = AvatarStore(),
+        )
+        val posted = manager.postOrUpdatePreview(
+            conversationKey = key,
+            quietPreview = true,
+            alertSoundUri = null,
+            openInApp = openInApp,
+        )
+        assertTrue("預覽通知應成功張貼", posted)
+
+        val notificationManager =
+            context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return shadowOf(notificationManager).allNotifications.single()
+    }
 }

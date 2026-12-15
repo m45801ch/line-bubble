@@ -361,6 +361,7 @@ class MessageNotificationListenerService : NotificationListenerService() {
                             conversationKey = conversationKey,
                             quietPreview = useQuiet,
                             alertSoundUri = alertSoundUri,
+                            openInApp = prefs.openPreviewNotificationInApp,
                         )
                     }
 

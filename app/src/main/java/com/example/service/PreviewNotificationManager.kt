@@ -174,6 +174,7 @@ class PreviewNotificationManager(
         conversationKey: String,
         quietPreview: Boolean,
         alertSoundUri: Uri? = null,
+        openInApp: Boolean,
     ): Boolean {
         if (!hasPostNotificationPermission()) return false
 
@@ -254,7 +255,10 @@ class PreviewNotificationManager(
             messagingStyle.addMessage(msg.messageText, msg.timestamp, senderPerson)
         }
 
-        val tapIntent = resolveTapIntent(conversationKey)
+        val tapIntent = resolveTapIntent(
+            conversationKey = conversationKey,
+            openInApp = openInApp,
+        )
 
         val collapsedText = buildString {
             if (recentMessages.size > 1) {
@@ -358,10 +362,15 @@ class PreviewNotificationManager(
     fun consumeSelfCancelledPreview(notificationId: Int): Boolean =
         selfCancelledPreviewIds.remove(notificationId)
 
-    private fun resolveTapIntent(conversationKey: String): PendingIntent {
-        val captured = pendingIntentStore.get(conversationKey)
-        if (captured != null) {
-            return captured
+    private fun resolveTapIntent(
+        conversationKey: String,
+        openInApp: Boolean,
+    ): PendingIntent {
+        if (!openInApp) {
+            val captured = pendingIntentStore.get(conversationKey)
+            if (captured != null) {
+                return captured
+            }
         }
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
