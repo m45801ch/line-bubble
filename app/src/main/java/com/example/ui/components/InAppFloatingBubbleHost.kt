@@ -77,6 +77,7 @@ import com.example.data.BubblePreferences
 import com.example.data.BubbleSwipeAction
 import com.example.data.SwipeDirection
 import com.example.service.ActiveBubbleState
+import com.example.service.BubbleMessageLine
 import com.example.service.BubbleHaptics
 import com.example.service.BubbleSwipePhysics
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -647,7 +648,7 @@ fun InteractiveFloatingBubble(
                 AnimatedVisibility(visible = showMsg) {
                     Surface(
                         modifier = Modifier
-                            .widthIn(max = 248.dp)
+                            .widthIn(max = 280.dp)
                             .onSizeChanged { size ->
                                 measuredMessageCardWidthPx = size.width
                             }
@@ -680,24 +681,39 @@ fun InteractiveFloatingBubble(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Spacer(modifier = Modifier.height(2.dp))
-                            // 群組訊息把「發送者名稱：」前綴以橘色標示，
-                            // 與後方訊息內容的深色文字明顯區隔，一眼分辨誰說的、說了什麼。
-                            Text(
-                                text = buildBubbleMessageText(
-                                    subSender = state.subSender,
-                                    message = state.latestMessage,
-                                    senderNameColor = if (isSystemInDarkTheme()) {
-                                        BubbleSenderNameDark
+                            // 同時收到多則訊息時，依序顯示最近未讀的每一則（最後一則為最新訊息），
+                            // 讓氣泡內容與實際訊息一致，不會只看得到部分內容。
+                            val messageLines = state.recentMessages.ifEmpty {
+                                listOf(BubbleMessageLine(subSender = state.subSender, message = state.latestMessage))
+                            }
+                            val senderNameColor = if (isSystemInDarkTheme()) {
+                                BubbleSenderNameDark
+                            } else {
+                                BubbleSenderNameLight
+                            }
+                            messageLines.forEachIndexed { index, line ->
+                                if (index > 0) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                }
+                                // 群組訊息把「發送者名稱：」前綴以橘色標示，
+                                // 與後方訊息內容的深色文字明顯區隔，一眼分辨誰說的、說了什麼。
+                                Text(
+                                    text = buildBubbleMessageText(
+                                        subSender = line.subSender,
+                                        message = line.message,
+                                        senderNameColor = senderNameColor,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 8,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = if (index == messageLines.lastIndex) {
+                                        Modifier.testTag("bubble_message_text")
                                     } else {
-                                        BubbleSenderNameLight
+                                        Modifier
                                     },
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("bubble_message_text"),
-                            )
+                                )
+                            }
                         }
                     }
                 }

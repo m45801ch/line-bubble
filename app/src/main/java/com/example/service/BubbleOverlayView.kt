@@ -33,6 +33,11 @@ import com.example.data.SwipeDirection
 import kotlin.math.abs
 import kotlin.math.hypot
 
+data class BubbleMessageLine(
+    val subSender: String?,
+    val message: String,
+)
+
 data class ActiveBubbleState(
     val conversationKey: String,
     val source: AppSource,
@@ -51,6 +56,8 @@ data class ActiveBubbleState(
     val offsetXDp: Float = 24f,
     val offsetYDp: Float = 84f,
     val isGroupChat: Boolean = false,
+    // 同批進來的訊息（依時間順序，最後一筆為最新訊息），用於一次顯示多則內容
+    val recentMessages: List<BubbleMessageLine> = emptyList(),
 )
 
 @SuppressLint("ViewConstructor")
@@ -82,6 +89,7 @@ class BubbleOverlayView(
     private val avatarView: CircularAvatarView
     private val messageCard: LinearLayout
     private val senderTextView: TextView
+    private val historyContainer: LinearLayout
     private val messageTextView: TextView
     private val actionHintView: TextView
     private val edgeAvatarView: DockedEdgeAvatarView
@@ -183,9 +191,9 @@ class BubbleOverlayView(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(if (isDark) 0xFFF1F5F9.toInt() else 0xFF0F172A.toInt())
-            maxLines = 2
+            maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = (248 * density).toInt()
+            maxWidth = (280 * density).toInt()
             // 點擊傳送者名稱同樣屬於「點擊訊息框」→ 進入本 App 的訊息記錄。
             // 若不攔截，事件會冒泡到外層觸發 onTapBubble（開啟 LINE 聊天室）。
             isClickable = true
@@ -195,15 +203,28 @@ class BubbleOverlayView(
         messageTextView = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(if (isDark) 0xFFE2E8F0.toInt() else 0xFF1E293B.toInt())
-            maxLines = 2
+            // 允許最多 8 行，讓多行訊息（例如含連結的通知）能完整顯示；
+            // 只有超過 8 行的超長訊息才會截斷。
+            maxLines = 8
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = (248 * density).toInt()
+            maxWidth = (280 * density).toInt()
             // 點擊訊息框文字 → 進入該 App 的訊息記錄（與點擊頭像/氣泡本體不同）
             isClickable = true
             setOnClickListener { onTapMessageText() }
         }
 
         messageCard.addView(senderTextView)
+        historyContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        messageCard.addView(
+            historyContainer,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
         messageCard.addView(
             messageTextView,
             LinearLayout.LayoutParams(
@@ -350,30 +371,37 @@ class BubbleOverlayView(
                     else -> if (isDark) 0xFF60A5FA.toInt() else 0xFF1D4ED8.toInt()
                 },
             )
-            // 群組訊息把「發送者名稱：」前綴以橘色標示，
-            // 與後方訊息內容的深色文字明顯區隔，一眼分辨誰說的、說了什麼。
-            val sub = state.subSender?.takeIf { it.isNotBlank() }
-            messageTextView.text = if (sub != null) {
-                val prefix = "$sub："
-                android.text.SpannableString(prefix + state.latestMessage).apply {
-                    setSpan(
-                        android.text.style.ForegroundColorSpan(
-                            if (isDark) 0xFFFB923C.toInt() else 0xFFC2410C.toInt(),
-                        ),
-                        0,
-                        prefix.length,
-                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                    )
-                    setSpan(
-                        android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
-                        0,
-                        prefix.length,
-                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                    )
-                }
+            // 同時收到多則訊息時，把較早的訊息依序列在最新訊息上方，
+            // 讓使用者一次看到完整的對話內容，而不是只看得到最後一則。
+            val historyLines = if (state.recentMessages.size > 1) {
+                state.recentMessages.dropLast(1)
             } else {
-                state.latestMessage
+                emptyList()
             }
+            historyContainer.removeAllViews()
+            historyContainer.visibility = if (historyLines.isEmpty()) View.GONE else View.VISIBLE
+            historyLines.forEach { line ->
+                val lineView = TextView(context).apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextColor(if (isDark) 0xFFE2E8F0.toInt() else 0xFF1E293B.toInt())
+                    maxLines = 8
+                    ellipsize = TextUtils.TruncateAt.END
+                    maxWidth = (280 * density).toInt()
+                    isClickable = true
+                    setOnClickListener { onTapMessageText() }
+                    text = styledMessageText(line.subSender, line.message, isDark)
+                }
+                historyContainer.addView(
+                    lineView,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        topMargin = (2 * density).toInt()
+                    },
+                )
+            }
+            messageTextView.text = styledMessageText(state.subSender, state.latestMessage, isDark)
         }
 
         if (swipeSpringAnimator?.isRunning != true) {
@@ -383,6 +411,29 @@ class BubbleOverlayView(
         bubbleRow.scaleX = 1f
         bubbleRow.scaleY = 1f
         actionHintView.visibility = View.GONE
+    }
+
+    // 群組訊息把「發送者名稱：」前綴以橘色標示，
+    // 與後方訊息內容的深色文字明顯區隔，一眼分辨誰說的、說了什麼。
+    private fun styledMessageText(subSender: String?, message: String, isDark: Boolean): CharSequence {
+        val sub = subSender?.takeIf { it.isNotBlank() } ?: return message
+        val prefix = "$sub："
+        return android.text.SpannableString(prefix + message).apply {
+            setSpan(
+                android.text.style.ForegroundColorSpan(
+                    if (isDark) 0xFFFB923C.toInt() else 0xFFC2410C.toInt(),
+                ),
+                0,
+                prefix.length,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            setSpan(
+                android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                0,
+                prefix.length,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
     }
 
     override fun onDetachedFromWindow() {

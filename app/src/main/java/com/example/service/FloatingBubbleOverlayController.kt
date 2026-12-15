@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
@@ -62,6 +64,10 @@ class FloatingBubbleOverlayController(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // 同一時間可能有多則訊息的通知同時進來；序列化氣泡更新，
+    // 避免較舊的訊息快照最後才套用，或重複建立多個懸浮視窗。
+    private val showMutex = Mutex()
 
     private val _inAppBubbles = MutableStateFlow<List<ActiveBubbleState>>(emptyList())
     val inAppBubbles: StateFlow<List<ActiveBubbleState>> = _inAppBubbles.asStateFlow()
@@ -111,6 +117,15 @@ class FloatingBubbleOverlayController(
         conversationKey: String,
         preloadedPrefs: BubblePreferences? = null,
     ) {
+        showMutex.withLock {
+            showBubbleForConversationNowLocked(conversationKey, preloadedPrefs)
+        }
+    }
+
+    private suspend fun showBubbleForConversationNowLocked(
+        conversationKey: String,
+        preloadedPrefs: BubblePreferences? = null,
+    ) {
         val prefs = preloadedPrefs ?: preferencesRepository.preferencesFlow.first().bubble
         if (!prefs.bubbleEnabled) return
 
@@ -150,6 +165,12 @@ class FloatingBubbleOverlayController(
         // - 個人：該聯絡人的大頭貼。
         val avatarForBubble = avatarStore.get(conversationKey)
 
+        // 氣泡列出尚未讀取的最近幾則訊息（最多 3 則），
+        // 讓同一時間進來的多則訊息都能在氣泡中完整看到。
+        val recentUnread = recent.filter { !it.isRead }.takeLast(3)
+        val bubbleMessages = (recentUnread.ifEmpty { listOf(latest) })
+            .map { BubbleMessageLine(subSender = it.subSender, message = it.messageText) }
+
         val baseState = ActiveBubbleState(
             conversationKey = conversationKey,
             source = latest.source,
@@ -161,6 +182,7 @@ class FloatingBubbleOverlayController(
             avatarBitmap = avatarForBubble,
             timestamp = latest.timestamp,
             isGroupChat = isGroupChat,
+            recentMessages = bubbleMessages,
         )
 
         withContext(Dispatchers.Main.immediate) {
@@ -401,6 +423,11 @@ class FloatingBubbleOverlayController(
 
         managed.avatarX = clampedAvatarX
         managed.avatarY = clampedAvatarY
+        // 視窗尺寸直接指定為量測後的內容尺寸。
+        // 若維持 WRAP_CONTENT，當氣泡從貼邊的窄視窗還原或內容變多時，
+        // 系統會沿用舊的視窗尺寸重新量測，導致文字被壓窄、訊息被截掉。
+        managed.layoutParams.width = viewW
+        managed.layoutParams.height = viewH
         managed.layoutParams.x = (clampedAvatarX - avatarLeftInView).coerceIn(0, (screenW - viewW).coerceAtLeast(0))
         managed.layoutParams.y = (clampedAvatarY - managed.view.paddingTop).coerceIn(0, (screenH - viewH).coerceAtLeast(0))
     }
@@ -420,7 +447,10 @@ class FloatingBubbleOverlayController(
 
         val existing = activeSystemOverlays[conversationKey]
         if (existing != null) {
-            if (existing.view.isAttachedToWindow) {
+            // 用 parent 判斷視窗是否仍在 WindowManager 中：
+            // 剛 addView 的視圖要等下一個繪製週期才會 attached，
+            // 若用 isAttachedToWindow，同時進來的第二則訊息會誤判為已脫離而重複建立視窗。
+            if (existing.view.parent != null) {
                 // 新訊息到達時要「離開貼邊」，完整顯示新的訊息內容。
                 // 貼邊位置與方向會保留在 savedPreDockAvatarX/Y 中，
                 // 之後仍會依設定的閒置秒數重新貼邊。
@@ -764,6 +794,8 @@ class FloatingBubbleOverlayController(
         )
         val dockW = managed.view.measuredWidth
         val dockH = managed.view.measuredHeight
+        managed.layoutParams.width = dockW
+        managed.layoutParams.height = dockH
 
         // 貼邊時讓圓形「一半」沒入螢幕邊界：
         // 視窗完整容納圓形（避免未貼邊那一側被裁切），
