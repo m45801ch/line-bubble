@@ -63,6 +63,7 @@ data class UserPreferences(    val masterEnabled: Boolean = true,
     val captureGroupsEnabled: Boolean = true,
     val showStackedNotificationEnabled: Boolean = true,
     val quietPreviewEnabled: Boolean = true,
+    val openPreviewNotificationInApp: Boolean = true,
     val keepOriginalNotification: Boolean = true,
     val replaceOriginalNotification: Boolean = false,
     val replaceWithSoundEnabled: Boolean = true,
@@ -138,6 +139,8 @@ class PreferencesRepository(private val context: Context) {
         val CAPTURE_GROUPS = booleanPreferencesKey("capture_groups_enabled")
         val SHOW_STACKED_NOTIFICATION = booleanPreferencesKey("show_stacked_notification_enabled")
         val QUIET_PREVIEW = booleanPreferencesKey("quiet_preview_enabled")
+        val OPEN_PREVIEW_NOTIFICATION_IN_APP =
+            booleanPreferencesKey("open_preview_notification_in_app")
         val KEEP_ORIGINAL_NOTIFICATION = booleanPreferencesKey("keep_original_notification")
         val REPLACE_ORIGINAL_NOTIFICATION = booleanPreferencesKey("replace_original_notification")
         val REPLACE_WITH_SOUND = booleanPreferencesKey("replace_with_sound_enabled")
@@ -197,6 +200,8 @@ class PreferencesRepository(private val context: Context) {
             captureGroupsEnabled = prefs[Keys.CAPTURE_GROUPS] ?: true,
             showStackedNotificationEnabled = prefs[Keys.SHOW_STACKED_NOTIFICATION] ?: true,
             quietPreviewEnabled = prefs[Keys.QUIET_PREVIEW] ?: true,
+            openPreviewNotificationInApp =
+                prefs[Keys.OPEN_PREVIEW_NOTIFICATION_IN_APP] ?: true,
             keepOriginalNotification = keepOriginal,
             replaceOriginalNotification = replaceOriginal,
             replaceWithSoundEnabled = prefs[Keys.REPLACE_WITH_SOUND] ?: true,
@@ -297,6 +302,12 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setQuietPreviewEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.QUIET_PREVIEW] = enabled }
+    }
+
+    suspend fun setOpenPreviewNotificationInApp(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[Keys.OPEN_PREVIEW_NOTIFICATION_IN_APP] = enabled
+        }
     }
 
     suspend fun setKeepOriginalNotification(keep: Boolean) {
