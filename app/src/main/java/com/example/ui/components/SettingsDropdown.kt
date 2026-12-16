@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,8 +32,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * 設定頁通用的下拉選單。
@@ -83,7 +88,7 @@ fun <T> SettingsDropdown(
                 .testTag(testTag),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
+            SingleLineAutoSizeText(
                 text = currentLabel,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
@@ -130,6 +135,61 @@ fun <T> SettingsDropdown(
                 )
             }
         }
+    }
+}
+
+/**
+ * 強制以單行顯示的文字；寬度不足時自動縮小字體，避免跳行。
+ */
+@Composable
+private fun SingleLineAutoSizeText(
+    text: String,
+    style: TextStyle,
+    fontWeight: FontWeight,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier = modifier) {
+        val maxWidthPx = constraints.maxWidth
+        val fittedStyle = remember(text, maxWidthPx, style, fontWeight) {
+            var fontSize = style.fontSize
+            val minFontSize = 9.sp
+            if (maxWidthPx > 0) {
+                var measured = measurer.measure(
+                    text = text,
+                    style = style.copy(fontWeight = fontWeight),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                while (measured.size.width > maxWidthPx && fontSize > minFontSize) {
+                    fontSize = (fontSize.value * 0.92f).coerceAtLeast(minFontSize.value).sp
+                    measured = measurer.measure(
+                        text = text,
+                        style = style.copy(
+                            fontSize = fontSize,
+                            lineHeight = fontSize * 1.2f,
+                            fontWeight = fontWeight,
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            style.copy(
+                fontSize = fontSize,
+                lineHeight = fontSize * 1.2f,
+                fontWeight = fontWeight,
+            )
+        }
+        Text(
+            text = text,
+            style = fittedStyle,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

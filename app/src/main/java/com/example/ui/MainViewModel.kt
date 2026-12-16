@@ -49,8 +49,16 @@ data class PermissionStatus(
     val isLineWorksInstalled: Boolean = false,
 )
 
+data class ConversationMessageCount(
+    val conversationKey: String,
+    val senderName: String,
+    val source: AppSource,
+    val messageCount: Int,
+)
+
 data class MainUiState(
     val conversations: List<ConversationSummary> = emptyList(),
+    val conversationMessageCounts: List<ConversationMessageCount> = emptyList(),
     val chatControls: List<ChatControlEntity> = emptyList(),
     val totalMessageCount: Int = 0,
     val maxRetentionCount: Int = UserPreferences.DEFAULT_MAX_RETAINED_MESSAGES,
@@ -96,17 +104,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * 透過來源 App 通知內嵌的回覆 PendingIntent 送出文字，
      * 使用者不必切回 LINE / LINE WORKS 即可回覆。
      */
-    fun sendDirectReply(conversationKey: String, text: String): Boolean {
-        val action = app.replyActionStore.get(conversationKey) ?: return false
-        val sent = action.sendReply(text)
-        if (sent) {
+    fun sendDirectReply(conversationKey: String, text: String): Boolean =
+        sendDirectReplyWithResult(conversationKey, text).success
+
+    /**
+     * 直接回覆訊息，並回傳可顯示給使用者的結果（成功或失敗原因）。
+     */
+    fun sendDirectReplyWithResult(conversationKey: String, text: String): com.example.data.ReplySendResult {
+        val action = app.replyActionStore.get(conversationKey)
+            ?: return com.example.data.ReplySendResult(
+                success = false,
+                message = "送出失敗：此對話沒有可用的回覆動作，請等新通知再試",
+            )
+        val result = action.sendReplyWithResult(text)
+        if (result.success) {
             // 回覆後將該對話的未讀訊息標記為已讀，並更新預覽通知。
             viewModelScope.launch {
                 messageRepository.markConversationRead(conversationKey)
                 previewNotificationManager.cancelConversationPreview(conversationKey)
             }
         }
-        return sent
+        return result
     }
 
     init {
@@ -202,6 +220,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         MainUiState(
             conversations = filteredConversations,
+            conversationMessageCounts = summaries
+                .map { ConversationMessageCount(it.conversationKey, it.senderName, it.source, it.totalMessageCount) }
+                .sortedByDescending { it.messageCount },
             chatControls = controls,
             totalMessageCount = totalCount,
             maxRetentionCount = prefs.maxRetainedMessages,

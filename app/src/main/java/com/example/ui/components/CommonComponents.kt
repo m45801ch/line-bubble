@@ -317,7 +317,7 @@ fun LocalStorageBadge(
                 modifier = Modifier.size(14.dp),
             )
             Text(
-                text = "本機 $currentCount/$maxCount",
+                text = if (maxCount <= 0) "本機 $currentCount 則（不限）" else "本機 $currentCount/$maxCount",
                 style = MonoCounterStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

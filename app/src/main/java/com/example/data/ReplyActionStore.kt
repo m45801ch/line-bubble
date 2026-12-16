@@ -20,6 +20,11 @@ import java.util.concurrent.ConcurrentHashMap
  * @property sourcePackage 來源 App 套件名稱
  * @property resultKey     該 RemoteInput 的結果鍵（回覆文字需以此為 key 放入 Bundle）
  */
+data class ReplySendResult(
+    val success: Boolean,
+    val message: String,
+)
+
 data class ReplyAction(
     val replyIntent: PendingIntent,
     val label: String,
@@ -43,9 +48,23 @@ data class ReplyAction(
      *
      * 直接用 `putExtra` 帶入自訂 key 是無效的，來源 App 收不到回覆文字。
      */
-    fun sendReply(text: String): Boolean {
+    fun sendReply(text: String): Boolean = sendReplyWithResult(text).success
+
+    /**
+     * 送出回覆並回傳結果，供介面顯示「是否送出成功」。
+     *
+     * 無法直接確認 LINE 內部是否已寫入聊天室，但可確認回覆 PendingIntent
+     * 是否成功交給來源 App，以及失敗的具體原因。
+     */
+    fun sendReplyWithResult(text: String): ReplySendResult {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return false
+        if (trimmed.isEmpty()) {
+            return ReplySendResult(false, "送出失敗：回覆內容是空的")
+        }
+        val context = appContext
+        if (context == null) {
+            return ReplySendResult(false, "送出失敗：無法取得應用程式 Context")
+        }
 
         return try {
             val results = android.os.Bundle().apply {
@@ -57,12 +76,14 @@ data class ReplyAction(
             val fillInIntent = Intent().apply {
                 clipData = ClipData.newIntent(RemoteInput.RESULTS_CLIP_LABEL, clipDataIntent)
             }
-            replyIntent.send(appContext, 0, fillInIntent)
-            true
+            replyIntent.send(context, 0, fillInIntent)
+            ReplySendResult(true, "回覆已送出")
         } catch (_: SecurityException) {
-            false
+            ReplySendResult(false, "送出失敗：沒有回覆權限")
         } catch (_: PendingIntent.CanceledException) {
-            false
+            ReplySendResult(false, "送出失敗：回覆動作已失效，請等新通知再試")
+        } catch (_: RuntimeException) {
+            ReplySendResult(false, "送出失敗：系統發生錯誤")
         }
     }
 }

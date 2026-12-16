@@ -72,7 +72,10 @@ $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $target = Join-Path $dist 'line-bubble.apk'
 Copy-Item $apk.FullName $target -Force
+$versionedTarget = Join-Path $dist "Line-bubble-$versionName.apk"
+Copy-Item $apk.FullName $versionedTarget -Force
 Write-Host "APK ready: $target" -ForegroundColor Green
+Write-Host "Versioned APK: $versionedTarget" -ForegroundColor Green
 
 if (-not $NoBump) {
   $nextName = ([decimal]::Parse($versionName, [Globalization.CultureInfo]::InvariantCulture) + 0.01).ToString(

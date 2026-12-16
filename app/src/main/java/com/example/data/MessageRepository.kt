@@ -29,6 +29,12 @@ data class IncomingMessagePayload(
     val timestamp: Long,
     val isGroupChat: Boolean = false,
     val fromMultiLineStyle: Boolean = false,
+    /**
+     * 來源通知的訊息時間戳是 LINE 提供的固定時間（MessagingStyle 的 msg.timestamp）。
+     * 這類時間戳在通知更新時不會變動，因此重複通知可用較短的時間窗判定；
+     * 避免同一聊天室內連續出現相同內容（例如「好」、「貼圖」）時新訊息被誤判為重複而丟失。
+     */
+    val stableMessageTimestamp: Boolean = false,
     val attachment: IncomingAttachment? = null,
 )
 
@@ -152,6 +158,9 @@ class MessageRepository(
         if (payloads.isEmpty()) return emptyList()
         return recordMutex.withLock {
             val existingRecent = messageDao.getRecentMessagesForConversation(conversationKey, limit = 15)
+            // 已比對過的舊訊息只能被抵銷一次，避免同一則通知內有多則相同內容時，
+            // 新訊息被誤判成「重複通知」而遭丟棄。
+            val consumedExistingIds = mutableSetOf<Long>()
 
             val toInsert = mutableListOf<MessageRecord>()
             for (payload in payloads) {
@@ -159,15 +168,23 @@ class MessageRepository(
                 val cleanText = payload.messageText.trim().ifEmpty { prepared?.fallbackText.orEmpty() }
                 if (cleanText.isEmpty()) continue
                 val cleanSub = payload.subSender?.trim()?.takeIf { it.isNotEmpty() }
-                val timeWindow = if (payload.fromMultiLineStyle) 10 * 60 * 1000L else 4_000L
+                val timeWindow = when {
+                    // LINE MessagingStyle 的訊息時間固定不變，只需容忍些微時間差
+                    payload.stableMessageTimestamp -> 4_000L
+                    // InboxStyle 等多行文字沒有固定時間戳，改以較長時間窗比對重複通知
+                    payload.fromMultiLineStyle -> 10 * 60 * 1000L
+                    else -> 4_000L
+                }
 
                 val sameTextExisting = existingRecent.firstOrNull { existing ->
-                    existing.messageText == cleanText &&
+                    existing.id !in consumedExistingIds &&
+                        existing.messageText == cleanText &&
                         existing.subSender == cleanSub &&
                         kotlin.math.abs(payload.timestamp - existing.timestamp) <= timeWindow
                 }
 
                 if (sameTextExisting != null) {
+                    consumedExistingIds.add(sameTextExisting.id)
                     when {
                         prepared == null -> Unit
                         sameTextExisting.attachmentHash == null -> {
@@ -583,14 +600,7 @@ class MessageRepository(
         maxMessages: Int,
     ) {
         val safeHours = if (hours < 0) -1 else hours.coerceIn(0, 8760)
-        val safeMax = if (maxMessages < 0) {
-            -1
-        } else {
-            maxMessages.coerceIn(
-                UserPreferences.MIN_MAX_RETAINED_MESSAGES,
-                UserPreferences.MAX_MAX_RETAINED_MESSAGES,
-            )
-        }
+        val safeMax = normalizeConversationMaxMessages(maxMessages)
         chatControlDao.updateRetentionHours(conversationKey, safeHours)
         chatControlDao.updateMaxRetainedMessages(conversationKey, safeMax)
     }
@@ -599,15 +609,18 @@ class MessageRepository(
      * 設定單一對話專屬的則數上限；[count] 為 -1 表示跟隨分類／全域設定。
      */
     suspend fun setConversationMaxRetainedMessages(conversationKey: String, count: Int) {
-        val safe = if (count < 0) {
-            -1
-        } else {
-            count.coerceIn(
-                UserPreferences.MIN_MAX_RETAINED_MESSAGES,
-                UserPreferences.MAX_MAX_RETAINED_MESSAGES,
-            )
-        }
+        val safe = normalizeConversationMaxMessages(count)
         chatControlDao.updateMaxRetainedMessages(conversationKey, safe)
+    }
+
+    /** -1 = 跟隨分類／全域；0 = 不限則數；≥1 = 指定則數（夾在允許範圍）。 */
+    private fun normalizeConversationMaxMessages(count: Int): Int = when {
+        count < 0 -> -1
+        count == 0 -> 0
+        else -> count.coerceIn(
+            UserPreferences.MIN_MAX_RETAINED_MESSAGES,
+            UserPreferences.MAX_MAX_RETAINED_MESSAGES,
+        )
     }
 
     suspend fun clearAllHistory() {        messageDao.deleteAll()

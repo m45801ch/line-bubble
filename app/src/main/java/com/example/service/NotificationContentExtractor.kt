@@ -152,6 +152,7 @@ object NotificationContentExtractor {
                         timestamp = if (msg.timestamp > 0L) msg.timestamp else postTime,
                         isGroupChat = isGroup || sub != null,
                         fromMultiLineStyle = true,
+                        stableMessageTimestamp = msg.timestamp > 0L,
                         attachment = attachment,
                     )
                 }

@@ -258,6 +258,58 @@ class ExampleRobolectricTest {
         assertEquals(300, repository.totalMessageCount.first())
     }
 
+    /**
+     * 對話已達上限時，下一則新訊息仍要寫入，並依順序淘汰最舊的一則；
+     * 即時聊天室內連續出現相同內容（例如貼圖或「好」）也不能被誤判成重複而丟失。
+     */
+    @Test
+    fun messageAtLimitReplacesOldestAndRepeatedTextIsKept() = runTest {
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "小明")
+        repository.recordIncomingBatch(
+            key,
+            (1..300).map { idx ->
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "小明",
+                    messageText = "訊息 #$idx",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = 1_000L + idx,
+                )
+            },
+        )
+        repository.applyRetentionRules(
+            personalHours = 0, groupHours = 0, worksHours = 0,
+            personalMax = 300, groupMax = 300, worksMax = 300,
+        )
+        assertEquals(300, repository.observeConversationMessages(key).first().size)
+
+        // 30 秒後送來相同文字的訊息（MessagingStyle 固定時間戳）
+        val newTimestamp = 1_000L + 300 + 30_000L
+        val next = repository.recordIncomingBatch(
+            key,
+            listOf(
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "小明",
+                    messageText = "訊息 #300",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = newTimestamp,
+                    fromMultiLineStyle = true,
+                    stableMessageTimestamp = true,
+                ),
+            ),
+        )
+        assertEquals("新訊息不應被吃掉", 1, next.size)
+        repository.applyRetentionRules(
+            personalHours = 0, groupHours = 0, worksHours = 0,
+            personalMax = 300, groupMax = 300, worksMax = 300,
+        )
+        val stored = repository.observeConversationMessages(key).first()
+        assertEquals("總數維持上限 300", 300, stored.size)
+        assertEquals("最舊的第一則被淘汰", "訊息 #2", stored.first().messageText)
+        assertEquals("最新訊息保留在最後", newTimestamp, stored.last().timestamp)
+    }
+
     @Test
     fun bubblePreferencesPersistCustomSwipeOpacityAndTimers() = runTest {
         val prefsRepo = PreferencesRepository(context)
@@ -5876,11 +5928,10 @@ class ExampleRobolectricTest {
     }
 
     /**
-     * 「自訂保留設定」對話框的摘要必須顯示實際設定的則數，
-     * 不可寫死 300 則（使用者設 500 則時要顯示 500）。
+     * 訊息則數上限為獨立選項：可選「不限則數」，也可開啟自訂對話框修改。
      */
     @Test
-    fun customRetentionDialogShowsActualConfiguredMaxMessages() {
+    fun maxMessagesDropdownSupportsUnlimitedAndCustomValue() {
         var savedMax = -1
 
         composeRule.setContent {
@@ -5921,25 +5972,71 @@ class ExampleRobolectricTest {
             }
         }
 
-        // 開啟「自訂」對話框
-        composeRule.onNodeWithTag("retention_dropdown").performScrollTo().performClick()
+        // 開啟則數的「自訂」對話框（選項順序：不限、100、300、500、1000、2000、5000、自訂）
+        composeRule.onNodeWithTag("max_messages_dropdown").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("retention_dropdown_option_6").performClick()
+        composeRule.onNodeWithTag("max_messages_dropdown_option_7").performClick()
         composeRule.waitForIdle()
 
         // 摘要應顯示實際的 500 則，而非寫死的 300 則
-        composeRule.onNodeWithText(
-            "目前設定：不限時間，最多保留 500 則",
-        ).assertExists()
-        composeRule.onNodeWithText(
-            "目前設定：不限時間，最多保留 300 則",
-        ).assertDoesNotExist()
+        composeRule.onNodeWithText("目前設定：最多保留 500 則").assertExists()
 
         // 對話框內的則數欄位可調整，並回傳新值
-        composeRule.onNodeWithTag("retention_max_messages_input").performTextReplacement("800")
-        composeRule.onNodeWithTag("retention_dialog_confirm").performClick()
+        composeRule.onNodeWithTag("max_messages_input").performTextReplacement("800")
+        composeRule.onNodeWithTag("max_messages_dialog_confirm").performClick()
         composeRule.waitForIdle()
         assertEquals("確認後應回傳新的則數上限", 800, savedMax)
+
+        // 直接從下拉選單選「不限則數」→ 回傳 0
+        composeRule.onNodeWithTag("max_messages_dropdown").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("max_messages_dropdown_option_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals("選不限則數應回傳 0", 0, savedMax)
+    }
+
+    /**
+     * 則數上限設為 0（不限則數）時，不應再依則數淘汰，且設定值可持久化。
+     */
+    @Test
+    fun unlimitedMaxMessagesPersistsAndKeepsAllMessages() = runTest {
+        val prefsRepo = PreferencesRepository(context)
+        prefsRepo.setMaxRetainedMessages(0)
+        assertEquals(0, prefsRepo.preferencesFlow.first().maxRetainedMessages)
+        // 分類也可設為不限則數（0），與跟隨全部（-1）區分
+        prefsRepo.setMaxRetainedMessagesFor(com.example.data.RetentionScope.GROUP, 0)
+        assertEquals(
+            0,
+            prefsRepo.preferencesFlow.first().effectiveGroupMaxMessages,
+        )
+        assertEquals(
+            "未覆寫的分類仍跟隨全部（不限）",
+            0,
+            prefsRepo.preferencesFlow.first().effectivePersonalMaxMessages,
+        )
+
+        val convKey = MessageRepository.buildConversationKey(AppSource.LINE, "小明")
+        repository.recordIncomingBatch(
+            convKey,
+            (1..350).map { idx ->
+                IncomingMessagePayload(
+                    source = AppSource.LINE,
+                    senderName = "小明",
+                    messageText = "訊息 #$idx",
+                    packageName = AppSource.LINE.primaryPackageName,
+                    timestamp = 1_000L + idx,
+                )
+            },
+        )
+        repository.applyRetentionRules(
+            personalHours = 0, groupHours = 0, worksHours = 0,
+            personalMax = 0, groupMax = 0, worksMax = 0,
+        )
+        assertEquals(
+            "不限則數時不應刪除任何訊息",
+            350,
+            repository.getRecentMessagesForNotification(convKey, limit = 1000).size,
+        )
     }
 
     @Test

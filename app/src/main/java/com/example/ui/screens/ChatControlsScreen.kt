@@ -77,6 +77,9 @@ fun ChatControlsScreen(
     var personalExpanded by remember { mutableStateOf(true) }
     var groupExpanded by remember { mutableStateOf(true) }
 
+    val messageCounts = remember(uiState.conversationMessageCounts) {
+        uiState.conversationMessageCounts.associate { it.conversationKey to it.messageCount }
+    }
     val allPersonal = remember(uiState.chatControls) {
         uiState.chatControls.filter { !it.isGroupChat }
     }
@@ -217,6 +220,17 @@ fun ChatControlsScreen(
             }
         }
 
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Text(
+            text = "目前有 ${uiState.conversationMessageCounts.size} 個獨立對話",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .padding(horizontal = 18.dp)
+                .testTag("chat_controls_conversation_count"),
+        )
+
         Spacer(modifier = Modifier.height(8.dp))
 
         LazyColumn(
@@ -291,6 +305,7 @@ fun ChatControlsScreen(
                         personalControls.forEachIndexed { index, control ->
                             ChatControlRow(
                                 control = control,
+                                messageCount = messageCounts[control.conversationKey] ?: 0,
                                 preferences = uiState.preferences,
                                 avatarBitmap = resolvePersonalAvatarBitmap(
                                     control = control,
@@ -375,6 +390,7 @@ fun ChatControlsScreen(
                         groupControls.forEachIndexed { index, control ->
                             ChatControlRow(
                                 control = control,
+                                messageCount = messageCounts[control.conversationKey] ?: 0,
                                 preferences = uiState.preferences,
                                 avatarBitmap = uiState.avatarBitmaps[control.conversationKey],
                                 onToggle = { enabled -> onToggleChatEnhanced(control, enabled) },
@@ -396,6 +412,7 @@ fun ChatControlsScreen(
 @Composable
 private fun ChatControlRow(
     control: ChatControlEntity,
+    messageCount: Int,
     avatarBitmap: Bitmap?,
     preferences: UserPreferences,
     onToggle: (Boolean) -> Unit,
@@ -443,7 +460,7 @@ private fun ChatControlRow(
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
-                    text = "${control.source.displayName} · ${if (control.isGroupChat) "群組" else "個人"}",
+                    text = "${control.source.displayName} · ${if (control.isGroupChat) "群組" else "個人"} · $messageCount 則",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

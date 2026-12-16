@@ -529,8 +529,11 @@ fun LinePreviewRoot(
                                             },
                                             onSendDirectReply = { text ->
                                                 activeKey?.let { key ->
-                                                    viewModel.sendDirectReply(key, text)
-                                                } ?: false
+                                                    viewModel.sendDirectReplyWithResult(key, text)
+                                                } ?: com.example.data.ReplySendResult(
+                                                    success = false,
+                                                    message = "送出失敗：找不到此對話",
+                                                )
                                             },
                                             onBack = {},
                                             onToggleEnhancedNotification = { enabled ->
@@ -1011,7 +1014,7 @@ fun LinePreviewRoot(
                                     applyBottomNavInsets = false,
                                     replyActionLabel = viewModel.replyActionFor(conversationKey)?.label,
                                     onSendDirectReply = { text ->
-                                        viewModel.sendDirectReply(conversationKey, text)
+                                        viewModel.sendDirectReplyWithResult(conversationKey, text)
                                     },
                                     // 長按成員頭像 → 從相簿指派該成員的頭像
                                     onSetMemberAvatar = { memberName, bitmap ->

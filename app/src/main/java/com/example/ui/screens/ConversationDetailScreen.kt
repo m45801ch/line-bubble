@@ -194,7 +194,7 @@ fun ConversationDetailScreen(
     onOpenExternalChat: (AppSource, String) -> Unit,
     onMessageCopied: () -> Unit,
     replyActionLabel: String? = null,
-    onSendDirectReply: ((String) -> Boolean)? = null,
+    onSendDirectReply: ((String) -> com.example.data.ReplySendResult)? = null,
     /**
      * 手動指派群組成員頭像。
      *
@@ -796,10 +796,12 @@ fun ConversationDetailScreen(
                     replyActionLabel = replyActionLabel,
                     enabled = true,
                     onSend = { text ->
-                        val ok = onSendDirectReply(text)
-                        if (!ok) {
-                            onMessageCopied()
-                        }
+                        val result = onSendDirectReply(text)
+                        android.widget.Toast.makeText(
+                            screenshotContext,
+                            result.message,
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
                     },
                     modifier = Modifier.then(
                         if (applyBottomNavInsets) Modifier.navigationBarsPadding() else Modifier,

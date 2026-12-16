@@ -121,6 +121,9 @@ data class UserPreferences(    val masterEnabled: Boolean = true,
         /** 表示「跟隨全部設定」。 */
         const val RETENTION_FOLLOW_GLOBAL = -1
 
+        /** 表示「不限訊息則數」（不因則數淘汰）。 */
+        const val UNLIMITED_MAX_MESSAGES = 0
+
         /** 預設最多保留的訊息則數（與舊版行為一致）。 */
         const val DEFAULT_MAX_RETAINED_MESSAGES = 300
 
@@ -217,39 +220,22 @@ class PreferencesRepository(private val context: Context) {
                 .coerceIn(UserPreferences.RETENTION_FOLLOW_GLOBAL, 8760),
             retentionWorksHours = (prefs[Keys.RETENTION_WORKS_HOURS] ?: UserPreferences.RETENTION_FOLLOW_GLOBAL)
                 .coerceIn(UserPreferences.RETENTION_FOLLOW_GLOBAL, 8760),
-            maxRetainedMessages = (prefs[Keys.MAX_RETAINED_MESSAGES]
-                ?: UserPreferences.DEFAULT_MAX_RETAINED_MESSAGES)
-                .coerceIn(
-                    UserPreferences.MIN_MAX_RETAINED_MESSAGES,
-                    UserPreferences.MAX_MAX_RETAINED_MESSAGES,
-                ),
-            maxRetainedPersonalMessages = (prefs[Keys.MAX_RETAINED_PERSONAL_MESSAGES]
-                ?: UserPreferences.RETENTION_FOLLOW_GLOBAL)
-                .let {
-                    if (it < 0) UserPreferences.RETENTION_FOLLOW_GLOBAL
-                    else it.coerceIn(
-                        UserPreferences.MIN_MAX_RETAINED_MESSAGES,
-                        UserPreferences.MAX_MAX_RETAINED_MESSAGES,
-                    )
-                },
-            maxRetainedGroupMessages = (prefs[Keys.MAX_RETAINED_GROUP_MESSAGES]
-                ?: UserPreferences.RETENTION_FOLLOW_GLOBAL)
-                .let {
-                    if (it < 0) UserPreferences.RETENTION_FOLLOW_GLOBAL
-                    else it.coerceIn(
-                        UserPreferences.MIN_MAX_RETAINED_MESSAGES,
-                        UserPreferences.MAX_MAX_RETAINED_MESSAGES,
-                    )
-                },
-            maxRetainedWorksMessages = (prefs[Keys.MAX_RETAINED_WORKS_MESSAGES]
-                ?: UserPreferences.RETENTION_FOLLOW_GLOBAL)
-                .let {
-                    if (it < 0) UserPreferences.RETENTION_FOLLOW_GLOBAL
-                    else it.coerceIn(
-                        UserPreferences.MIN_MAX_RETAINED_MESSAGES,
-                        UserPreferences.MAX_MAX_RETAINED_MESSAGES,
-                    )
-                },
+            maxRetainedMessages = normalizeMaxMessages(
+                prefs[Keys.MAX_RETAINED_MESSAGES]
+                    ?: UserPreferences.DEFAULT_MAX_RETAINED_MESSAGES,
+            ),
+            maxRetainedPersonalMessages = normalizeScopeMaxMessages(
+                prefs[Keys.MAX_RETAINED_PERSONAL_MESSAGES]
+                    ?: UserPreferences.RETENTION_FOLLOW_GLOBAL,
+            ),
+            maxRetainedGroupMessages = normalizeScopeMaxMessages(
+                prefs[Keys.MAX_RETAINED_GROUP_MESSAGES]
+                    ?: UserPreferences.RETENTION_FOLLOW_GLOBAL,
+            ),
+            maxRetainedWorksMessages = normalizeScopeMaxMessages(
+                prefs[Keys.MAX_RETAINED_WORKS_MESSAGES]
+                    ?: UserPreferences.RETENTION_FOLLOW_GLOBAL,
+            ),
             themeMode = ThemeMode.fromName(prefs[Keys.THEME_MODE]),
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             bubble = BubblePreferences(
@@ -369,25 +355,15 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    /** 設定最多保留的訊息則數（超過時自動淘汰最舊的訊息）。 */
+    /** 設定最多保留的訊息則數（超過時自動淘汰最舊的訊息）；0 表示不限則數。 */
     suspend fun setMaxRetainedMessages(count: Int) {
-        val safe = count.coerceIn(
-            UserPreferences.MIN_MAX_RETAINED_MESSAGES,
-            UserPreferences.MAX_MAX_RETAINED_MESSAGES,
-        )
+        val safe = normalizeMaxMessages(count)
         context.settingsDataStore.edit { it[Keys.MAX_RETAINED_MESSAGES] = safe }
     }
 
-    /** 設定個別類別的則數上限；[count] 為 -1 表示跟隨「全部」。 */
+    /** 設定個別類別的則數上限；[count] 為 -1 表示跟隨「全部」、0 表示不限則數。 */
     suspend fun setMaxRetainedMessagesFor(scope: RetentionScope, count: Int) {
-        val safe = if (count < 0) {
-            UserPreferences.RETENTION_FOLLOW_GLOBAL
-        } else {
-            count.coerceIn(
-                UserPreferences.MIN_MAX_RETAINED_MESSAGES,
-                UserPreferences.MAX_MAX_RETAINED_MESSAGES,
-            )
-        }
+        val safe = normalizeScopeMaxMessages(count)
         context.settingsDataStore.edit { prefs ->
             when (scope) {
                 RetentionScope.PERSONAL -> prefs[Keys.MAX_RETAINED_PERSONAL_MESSAGES] = safe
@@ -395,6 +371,25 @@ class PreferencesRepository(private val context: Context) {
                 RetentionScope.WORKS -> prefs[Keys.MAX_RETAINED_WORKS_MESSAGES] = safe
             }
         }
+    }
+
+    private fun normalizeMaxMessages(count: Int): Int =
+        if (count <= 0) {
+            UserPreferences.UNLIMITED_MAX_MESSAGES
+        } else {
+            count.coerceIn(
+                UserPreferences.MIN_MAX_RETAINED_MESSAGES,
+                UserPreferences.MAX_MAX_RETAINED_MESSAGES,
+            )
+        }
+
+    private fun normalizeScopeMaxMessages(count: Int): Int = when {
+        count < 0 -> UserPreferences.RETENTION_FOLLOW_GLOBAL
+        count == 0 -> UserPreferences.UNLIMITED_MAX_MESSAGES
+        else -> count.coerceIn(
+            UserPreferences.MIN_MAX_RETAINED_MESSAGES,
+            UserPreferences.MAX_MAX_RETAINED_MESSAGES,
+        )
     }
 
     /** 設定個別類別的保留時長；[hours] 為 -1 表示跟隨「全部」。 */

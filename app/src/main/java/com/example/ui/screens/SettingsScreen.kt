@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -79,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -137,6 +139,9 @@ fun SettingsScreen(
     var showCustomRetentionDialog by remember { mutableStateOf(false) }
     // 個別類別（個人／群組／LINE WORKS）自訂時長時，記錄正在編輯的類別
     var customRetentionScope by remember { mutableStateOf<RetentionScope?>(null) }
+    // 訊息則數為獨立選項：全域與個別類別各自的自訂則數對話框
+    var showCustomMaxDialog by remember { mutableStateOf(false) }
+    var customMaxScope by remember { mutableStateOf<RetentionScope?>(null) }
 
     val customSoundTitle = remember(uiState.preferences.customSystemSoundUri) {
         PreviewNotificationManager.resolveSoundTitle(context, uiState.preferences.customSystemSoundUri)
@@ -172,19 +177,28 @@ fun SettingsScreen(
     }
 
     if (showCustomRetentionDialog) {
-        CustomRetentionDialog(
+        RetentionTimeDialog(
             initialHours = uiState.preferences.historyRetentionHours,
-            initialMaxMessages = uiState.preferences.maxRetainedMessages,
-            onConfirm = { newHours, newMax ->
+            onConfirm = { newHours ->
                 showCustomRetentionDialog = false
                 onHistoryRetentionChange(newHours)
-                onMaxRetainedMessagesChange(newMax)
             },
             onDismiss = { showCustomRetentionDialog = false },
         )
     }
 
-    // 個別類別的自訂設定（保留時長 + 則數上限整合在同一個對話框）
+    if (showCustomMaxDialog) {
+        MaxMessagesDialog(
+            initialMaxMessages = uiState.preferences.maxRetainedMessages,
+            onConfirm = { newMax ->
+                showCustomMaxDialog = false
+                onMaxRetainedMessagesChange(newMax)
+            },
+            onDismiss = { showCustomMaxDialog = false },
+        )
+    }
+
+    // 個別類別的自訂保留時長（只修改時長，不動則數）
     val scopeForCustomDialog = customRetentionScope
     if (scopeForCustomDialog != null) {
         val prefs = uiState.preferences
@@ -193,20 +207,32 @@ fun SettingsScreen(
             RetentionScope.GROUP -> prefs.effectiveGroupRetentionHours
             RetentionScope.WORKS -> prefs.effectiveWorksRetentionHours
         }.coerceAtLeast(0)
-        val currentMax = when (scopeForCustomDialog) {
+        RetentionTimeDialog(
+            initialHours = currentHours,
+            onConfirm = { newHours ->
+                customRetentionScope = null
+                onRetentionScopeChange(scopeForCustomDialog, newHours)
+            },
+            onDismiss = { customRetentionScope = null },
+        )
+    }
+
+    // 個別類別的自訂則數上限（只修改則數，不動時長）
+    val scopeForCustomMaxDialog = customMaxScope
+    if (scopeForCustomMaxDialog != null) {
+        val prefs = uiState.preferences
+        val currentMax = when (scopeForCustomMaxDialog) {
             RetentionScope.PERSONAL -> prefs.effectivePersonalMaxMessages
             RetentionScope.GROUP -> prefs.effectiveGroupMaxMessages
             RetentionScope.WORKS -> prefs.effectiveWorksMaxMessages
         }
-        CustomRetentionDialog(
-            initialHours = currentHours,
+        MaxMessagesDialog(
             initialMaxMessages = currentMax,
-            onConfirm = { newHours, newMax ->
-                customRetentionScope = null
-                onRetentionScopeChange(scopeForCustomDialog, newHours)
-                onMaxRetainedMessagesScopeChange(scopeForCustomDialog, newMax)
+            onConfirm = { newMax ->
+                customMaxScope = null
+                onMaxRetainedMessagesScopeChange(scopeForCustomMaxDialog, newMax)
             },
-            onDismiss = { customRetentionScope = null },
+            onDismiss = { customMaxScope = null },
         )
     }
 
@@ -524,7 +550,7 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        text = "${uiState.totalMessageCount} / ${uiState.maxRetentionCount} 則",
+                        text = "${uiState.totalMessageCount} 則",
                         style = MonoCounterStyle,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -534,8 +560,12 @@ fun SettingsScreen(
 
                 LinearProgressIndicator(
                     progress = {
-                        (uiState.totalMessageCount.toFloat() / uiState.maxRetentionCount.toFloat())
-                            .coerceIn(0f, 1f)
+                        if (uiState.maxRetentionCount <= 0) {
+                            0f
+                        } else {
+                            (uiState.totalMessageCount.toFloat() / uiState.maxRetentionCount.toFloat())
+                                .coerceIn(0f, 1f)
+                        }
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -543,6 +573,19 @@ fun SettingsScreen(
                         .clip(RoundedCornerShape(4.dp)),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Text(
+                    text = if (uiState.maxRetentionCount <= 0) {
+                        "每個對話上限：不限則數"
+                    } else {
+                        "每個對話上限 ${uiState.maxRetentionCount} 則"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("storage_per_conversation_limit"),
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -560,18 +603,17 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = "${formatRetentionLabel(uiState.preferences.historyRetentionHours)}" +
-                            "・${uiState.preferences.maxRetainedMessages} 則",
+                        text = formatRetentionLabel(uiState.preferences.historyRetentionHours),
                         style = MonoCounterStyle,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     HelpIconButton(
-                        title = "歷史訊息保留",
-                        description = "保留時長與訊息則數上限。" +
+                        title = "歷史訊息保留時長",
+                        description = "保留時長與訊息則數是分開的獨立設定。" +
                             if (uiState.preferences.historyRetentionHours <= 0) {
-                                "目前為不限時間，最多保留 ${uiState.preferences.maxRetainedMessages} 則本機訊息。"
+                                "目前為不限時間，會依下方的訊息則數上限淘汰最舊訊息。"
                             } else {
-                                "超過保留時長或則數上限的訊息會自動刪除，" +
+                                "超過保留時長的訊息會自動刪除；時間規則優先，則數上限只在「不限時」時生效。" +
                                     "您也可以點選下方按鈕立即清理。"
                             },
                         testTag = "help_history_retention",
@@ -599,22 +641,14 @@ fun SettingsScreen(
                     onSelect = { index ->
                         when (val option = retentionOptions[index]) {
                             is RetentionOption.Preset -> onHistoryRetentionChange(option.hours)
-                            is RetentionOption.Custom -> {
-                                if (isCustomSelected) {
-                                    // 已是自訂值時，再次點選則開啟編輯對話框
-                                    showCustomRetentionDialog = true
-                                } else {
-                                    showCustomRetentionDialog = true
-                                }
-                            }
+                            is RetentionOption.Custom -> showCustomRetentionDialog = true
                         }
                     },
                     label = { option ->
                         when (option) {
                             is RetentionOption.Preset -> formatRetentionLabel(option.hours)
                             is RetentionOption.Custom -> if (isCustomSelected) {
-                                "自訂：${formatRetentionLabel(uiState.preferences.historyRetentionHours)}" +
-                                    "・${uiState.preferences.maxRetainedMessages} 則"
+                                "自訂：${formatRetentionLabel(uiState.preferences.historyRetentionHours)}"
                             } else {
                                 "自訂…"
                             }
@@ -623,9 +657,58 @@ fun SettingsScreen(
                     testTag = "retention_dropdown",
                 )
 
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // ---- 訊息則數上限（獨立選項，可選不限則數）----
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "訊息則數上限",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = formatMaxMessagesLabel(uiState.preferences.maxRetainedMessages),
+                        style = MonoCounterStyle,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    HelpIconButton(
+                        title = "訊息則數上限",
+                        description = "每個對話各自計算。可選「不限則數」不因數量刪除；" +
+                            "若上方有設定保留時長，則以時間規則為準。",
+                        testTag = "help_max_messages",
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                val maxPresets = listOf(0, 100, 300, 500, 1000, 2000, 5000)
+                val globalMaxValue = uiState.preferences.maxRetainedMessages
+                val isCustomMax = globalMaxValue !in maxPresets
+                val maxOptions = maxPresets + listOf(-2)
+                val selectedMaxIndex = if (isCustomMax) maxOptions.lastIndex else maxPresets.indexOf(globalMaxValue)
+                SettingsDropdown(
+                    options = maxOptions,
+                    selectedIndex = selectedMaxIndex,
+                    onSelect = { index ->
+                        val value = maxOptions[index]
+                        if (value == -2) showCustomMaxDialog = true else onMaxRetainedMessagesChange(value)
+                    },
+                    label = { value ->
+                        when {
+                            value == -2 -> if (isCustomMax) "自訂：$globalMaxValue 則" else "自訂…"
+                            value == 0 -> "不限則數"
+                            else -> "$value 則"
+                        }
+                    },
+                    testTag = "max_messages_dropdown",
+                )
+
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // ---- 個別類別保留時長（未設定則跟隨「全部」）----
+                // ---- 個別類別保留時長與則數（未設定則跟隨「全部」）----
                 Text(
                     text = "個別設定",
                     style = MaterialTheme.typography.titleSmall,
@@ -633,7 +716,8 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "規則很簡單：有設定保留時長就以時間為準（時間到就刪，不看則數）；" +
+                    text = "保留時長與訊息則數為分開的獨立選項，各自可選「跟隨全部」。" +
+                        "有設定保留時長就以時間為準（時間到就刪，不看則數）；" +
                         "保留時長選「不限」時，才依則數上限刪除最舊的訊息。" +
                         "「全部」只會更新預設值，已個別設定的類別不受影響。",
                     style = MaterialTheme.typography.bodySmall,
@@ -642,26 +726,32 @@ fun SettingsScreen(
 
                 val globalHours = uiState.preferences.historyRetentionHours
                 val globalMaxCount = uiState.preferences.maxRetainedMessages
-                // -1 = 跟隨全部、-2 = 自訂…（自訂對話框同時設定時長與則數），其餘為小時
+                // -1 = 跟隨全部、-2 = 自訂…，其餘為小時
                 val scopeOptions = listOf(-1, 0, 1, 6, 24, 72, 168, -2)
                 val scopePresets = listOf(0, 1, 6, 24, 72, 168)
+                // -1 = 跟隨全部、0 = 不限則數、-2 = 自訂…，其餘為則數
+                val scopeMaxPresets = listOf(0, 100, 300, 500, 1000, 2000, 5000)
+                val scopeMaxOptions = listOf(-1) + scopeMaxPresets + listOf(-2)
 
                 listOf(
                     RetentionScopeRow(
                         scope = RetentionScope.PERSONAL,
                         title = "個人（LINE 一對一）",
+                        iconRes = R.drawable.ic_category_personal,
                         hours = uiState.preferences.retentionPersonalHours,
                         maxMessages = uiState.preferences.maxRetainedPersonalMessages,
                     ),
                     RetentionScopeRow(
                         scope = RetentionScope.GROUP,
                         title = "群組（LINE 群組）",
+                        iconRes = R.drawable.ic_category_group,
                         hours = uiState.preferences.retentionGroupHours,
                         maxMessages = uiState.preferences.maxRetainedGroupMessages,
                     ),
                     RetentionScopeRow(
                         scope = RetentionScope.WORKS,
                         title = "LINE WORKS",
+                        iconRes = R.drawable.ic_category_works,
                         hours = uiState.preferences.retentionWorksHours,
                         maxMessages = uiState.preferences.maxRetainedWorksMessages,
                     ),
@@ -677,9 +767,36 @@ fun SettingsScreen(
                     // 目前實際生效的規則（未覆寫則跟隨全部）
                     val effectiveMax = maxCount.takeIf { it >= 0 } ?: globalMaxCount
                     val effectiveHours = hours.takeIf { it >= 0 } ?: globalHours
-                    SettingsDropdownRow(
-                        title = row.title,
-                        description = "生效：${formatRetentionRule(effectiveHours, effectiveMax)}",
+                    // 每個分類各自一張卡片，標題加上對應圖示，方便辨識
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = row.iconRes),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = row.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            // 1) 保留時長
+                            SettingsDropdownRow(
+                                title = "保留時長",
+                                description = "保留時長生效：${formatRetentionLabel(effectiveHours)}",
                         options = scopeOptions,
                         selectedIndex = selectedIndex,
                         onSelect = { index ->
@@ -691,18 +808,54 @@ fun SettingsScreen(
                         },
                         label = { value ->
                             when (value) {
-                                -1 -> "跟隨全部（${formatRetentionLabel(globalHours)}・$globalMaxCount 則）"
+                                -1 -> "保留時長：跟隨全部（${formatRetentionLabel(globalHours)}）"
                                 -2 -> if (hours >= 0 && hours !in scopePresets) {
-                                    "自訂：${formatRetentionLabel(hours)}・$effectiveMax 則"
+                                    "保留時長：自訂（${formatRetentionLabel(hours)}）"
                                 } else {
-                                    "自訂…"
+                                    "保留時長：自訂…"
                                 }
-                                else -> formatRetentionLabel(value)
+                                else -> "保留時長：${formatRetentionLabel(value)}"
                             }
                         },
                         testTag = "retention_${scope.name.lowercase()}_dropdown",
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
+                            )
+                            // 2) 訊息則數上限（獨立選項）
+                            Spacer(modifier = Modifier.height(10.dp))
+                            val selectedMaxIndex = when {
+                                maxCount < 0 -> 0
+                                maxCount in scopeMaxPresets -> scopeMaxOptions.indexOf(maxCount)
+                                else -> scopeMaxOptions.lastIndex
+                            }
+                            SettingsDropdownRow(
+                                title = "訊息則數上限",
+                                description = "則數生效：${formatMaxMessagesLabel(effectiveMax)}" +
+                                    if (effectiveHours > 0) "（目前以保留時長為準）" else "",
+                                options = scopeMaxOptions,
+                                selectedIndex = selectedMaxIndex,
+                                onSelect = { index ->
+                                    when (val value = scopeMaxOptions[index]) {
+                                        -1 -> onMaxRetainedMessagesScopeChange(scope, -1)
+                                        -2 -> customMaxScope = scope
+                                        else -> onMaxRetainedMessagesScopeChange(scope, value)
+                                    }
+                                },
+                                label = { value ->
+                                    when {
+                                        value == -1 -> "跟隨全部（${formatMaxMessagesLabel(globalMaxCount)}）"
+                                        value == -2 -> if (maxCount > 0 && maxCount !in scopeMaxPresets) {
+                                            "自訂：$maxCount 則"
+                                        } else {
+                                            "自訂…"
+                                        }
+                                        value == 0 -> "不限則數"
+                                        else -> "$value 則"
+                                    }
+                                },
+                                testTag = "max_retention_${scope.name.lowercase()}_dropdown",
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
 
                 Spacer(modifier = Modifier.height(2.dp))
@@ -1376,6 +1529,239 @@ private fun OriginalNotificationSwitchRow(
     }
 }
 
+/**
+ * 自訂保留時長對話框（只設定天數／小時，不包含訊息則數）。
+ */
+@Composable
+internal fun RetentionTimeDialog(
+    initialHours: Int,
+    onConfirm: (hours: Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val safeInitial = initialHours.coerceIn(0, MAX_RETENTION_HOURS)
+    var daysText by remember(safeInitial) { mutableStateOf((safeInitial / 24).toString()) }
+    var hoursText by remember(safeInitial) { mutableStateOf((safeInitial % 24).toString()) }
+
+    val parsedDays = (daysText.toIntOrNull() ?: 0).coerceIn(0, 365)
+    val parsedHours = if (parsedDays >= 365) 0 else (hoursText.toIntOrNull() ?: 0).coerceIn(0, 23)
+    val computedHours = (parsedDays * 24 + parsedHours).coerceIn(0, MAX_RETENTION_HOURS)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "自訂保留時長",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "設定要保留的天數與小時數（最長 365 天）；0 天 0 小時代表不限時。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedTextField(
+                        value = daysText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(3)
+                            val clamped = (digits.toIntOrNull() ?: 0).coerceIn(0, 365)
+                            daysText = if (digits.isEmpty()) "" else clamped.toString()
+                            if (clamped >= 365) {
+                                hoursText = "0"
+                            }
+                        },
+                        label = { Text("天數") },
+                        suffix = { Text("天") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("retention_days_input"),
+                    )
+
+                    OutlinedTextField(
+                        value = hoursText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(2)
+                            val clamped = (digits.toIntOrNull() ?: 0).coerceIn(0, 23)
+                            hoursText = if (digits.isEmpty()) "" else clamped.toString()
+                        },
+                        enabled = parsedDays < 365,
+                        label = { Text("小時") },
+                        suffix = { Text("小時") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("retention_hours_input"),
+                    )
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (computedHours <= 0) {
+                            "目前設定：不限時間"
+                        } else {
+                            "目前設定：${formatRetentionLabel(computedHours)}（共 $computedHours 小時）"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = { onConfirm(0) },
+                    modifier = Modifier.testTag("retention_dialog_unlimited"),
+                ) {
+                    Text("不限時")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("取消")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(computedHours) },
+                modifier = Modifier.testTag("retention_dialog_confirm"),
+            ) {
+                Text("確定")
+            }
+        },
+    )
+}
+
+/**
+ * 自訂訊息則數上限對話框（可設定不限則數或指定 50–5000 則）。
+ */
+@Composable
+internal fun MaxMessagesDialog(
+    initialMaxMessages: Int,
+    onConfirm: (maxMessages: Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val initialUnlimited = initialMaxMessages <= 0
+    var unlimited by remember(initialMaxMessages) { mutableStateOf(initialUnlimited) }
+    var maxCountText by remember(initialMaxMessages) {
+        mutableStateOf(
+            if (initialUnlimited) {
+                UserPreferences.DEFAULT_MAX_RETAINED_MESSAGES.toString()
+            } else {
+                initialMaxMessages.toString()
+            },
+        )
+    }
+    val computedMaxCount = (maxCountText.toIntOrNull() ?: UserPreferences.DEFAULT_MAX_RETAINED_MESSAGES).coerceIn(
+        UserPreferences.MIN_MAX_RETAINED_MESSAGES,
+        UserPreferences.MAX_MAX_RETAINED_MESSAGES,
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "自訂訊息則數上限",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "每個對話各自計算。可設定 ${UserPreferences.MIN_MAX_RETAINED_MESSAGES}–" +
+                        "${UserPreferences.MAX_MAX_RETAINED_MESSAGES} 則，或選「不限則數」。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = if (unlimited) "" else maxCountText,
+                    onValueChange = { raw ->
+                        unlimited = false
+                        maxCountText = raw.filter { it.isDigit() }.take(4)
+                    },
+                    enabled = !unlimited,
+                    label = { Text("訊息則數上限") },
+                    suffix = { Text("則") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("max_messages_input"),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "不限訊息則數",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    CompactSwitch(
+                        checked = unlimited,
+                        onCheckedChange = { unlimited = it },
+                        testTag = "max_messages_unlimited_switch",
+                    )
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (unlimited) {
+                            "目前設定：不限則數"
+                        } else {
+                            "目前設定：最多保留 $computedMaxCount 則"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = { onConfirm(0) },
+                    modifier = Modifier.testTag("max_messages_dialog_unlimited"),
+                ) {
+                    Text("不限則數")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("取消")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(if (unlimited) 0 else computedMaxCount) },
+                modifier = Modifier.testTag("max_messages_dialog_confirm"),
+            ) {
+                Text("確定")
+            }
+        },
+    )
+}
+
 @Composable
 internal fun CustomRetentionDialog(
     initialHours: Int,
@@ -1386,17 +1772,29 @@ internal fun CustomRetentionDialog(
     val safeInitial = initialHours.coerceIn(0, MAX_RETENTION_HOURS)
     var daysText by remember(safeInitial) { mutableStateOf((safeInitial / 24).toString()) }
     var hoursText by remember(safeInitial) { mutableStateOf((safeInitial % 24).toString()) }
+    var unlimitedMax by remember(initialMaxMessages) { mutableStateOf(initialMaxMessages <= 0) }
     var maxCountText by remember(initialMaxMessages) {
-        mutableStateOf(initialMaxMessages.toString())
+        mutableStateOf(
+            if (initialMaxMessages <= 0) {
+                UserPreferences.DEFAULT_MAX_RETAINED_MESSAGES.toString()
+            } else {
+                initialMaxMessages.toString()
+            },
+        )
     }
 
     val parsedDays = (daysText.toIntOrNull() ?: 0).coerceIn(0, 365)
     val parsedHours = if (parsedDays >= 365) 0 else (hoursText.toIntOrNull() ?: 0).coerceIn(0, 23)
     val computedHours = (parsedDays * 24 + parsedHours).coerceIn(0, MAX_RETENTION_HOURS)
-    val computedMaxCount = (maxCountText.toIntOrNull() ?: initialMaxMessages).coerceIn(
-        UserPreferences.MIN_MAX_RETAINED_MESSAGES,
-        UserPreferences.MAX_MAX_RETAINED_MESSAGES,
-    )
+    val computedMaxCount = if (unlimitedMax) {
+        0
+    } else {
+        (maxCountText.toIntOrNull() ?: initialMaxMessages.coerceAtLeast(UserPreferences.MIN_MAX_RETAINED_MESSAGES)).coerceIn(
+            UserPreferences.MIN_MAX_RETAINED_MESSAGES,
+            UserPreferences.MAX_MAX_RETAINED_MESSAGES,
+        )
+    }
+    val maxCountSummary = if (unlimitedMax) "不限訊息則數" else "最多保留 $computedMaxCount 則"
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1456,12 +1854,14 @@ internal fun CustomRetentionDialog(
                     )
                 }
 
-                // 訊息則數上限（與保留時長整合在同一個對話框）
+                // 訊息則數上限（可選不限則數）
                 OutlinedTextField(
-                    value = maxCountText,
+                    value = if (unlimitedMax) "" else maxCountText,
                     onValueChange = { raw ->
+                        unlimitedMax = false
                         maxCountText = raw.filter { it.isDigit() }.take(4)
                     },
+                    enabled = !unlimitedMax,
                     label = { Text("訊息則數上限") },
                     suffix = { Text("則") },
                     singleLine = true,
@@ -1469,7 +1869,7 @@ internal fun CustomRetentionDialog(
                         Text(
                             "僅在「保留時長」選「不限」時生效；可設定 " +
                                 "${UserPreferences.MIN_MAX_RETAINED_MESSAGES}–" +
-                                "${UserPreferences.MAX_MAX_RETAINED_MESSAGES} 則。",
+                                "${UserPreferences.MAX_MAX_RETAINED_MESSAGES} 則，或開啟下方不限則數。",
                         )
                     },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1478,6 +1878,22 @@ internal fun CustomRetentionDialog(
                         .testTag("retention_max_messages_input"),
                 )
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "不限訊息則數",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    CompactSwitch(
+                        checked = unlimitedMax,
+                        onCheckedChange = { unlimitedMax = it },
+                        testTag = "retention_unlimited_max_switch",
+                    )
+                }
+
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                     shape = RoundedCornerShape(10.dp),
@@ -1485,10 +1901,10 @@ internal fun CustomRetentionDialog(
                 ) {
                     Text(
                         text = if (computedHours <= 0) {
-                            "目前設定：不限時間，最多保留 $computedMaxCount 則"
+                            "目前設定：不限時間，$maxCountSummary"
                         } else {
                             "目前設定：${formatRetentionLabel(computedHours)}" +
-                                "（共 $computedHours 小時），最多保留 $computedMaxCount 則"
+                                "（共 $computedHours 小時），$maxCountSummary"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
@@ -1546,6 +1962,7 @@ internal fun formatRetentionLabel(hours: Int): String = when {
 private data class RetentionScopeRow(
     val scope: RetentionScope,
     val title: String,
+    val iconRes: Int,
     val hours: Int,
     val maxMessages: Int,
 )
@@ -1557,11 +1974,15 @@ private data class RetentionScopeRow(
  * 只有「不限時間」時才依則數上限刪除。
  */
 internal fun formatRetentionRule(hours: Int, maxMessages: Int): String =
-    if (hours > 0) {
-        "${formatRetentionLabel(hours)}內自動刪除"
-    } else {
-        "不限時間・最多 $maxMessages 則"
+    when {
+        hours > 0 -> "${formatRetentionLabel(hours)}內自動刪除"
+        maxMessages <= 0 -> "不限時間・不限則數"
+        else -> "不限時間・最多 $maxMessages 則"
     }
+
+/** 訊息則數上限的顯示文字；0 表示不限則數。 */
+internal fun formatMaxMessagesLabel(maxMessages: Int): String =
+    if (maxMessages <= 0) "不限則數" else "$maxMessages 則"
 
 /** 主題模式在設定頁的顯示名稱。 */internal fun themeModeLabel(mode: ThemeMode): String = when (mode) {
     ThemeMode.SYSTEM -> "跟隨系統"
