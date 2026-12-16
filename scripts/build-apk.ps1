@@ -78,8 +78,9 @@ Write-Host "APK ready: $target" -ForegroundColor Green
 Write-Host "Versioned APK: $versionedTarget" -ForegroundColor Green
 
 if (-not $NoBump) {
-  $nextName = ([decimal]::Parse($versionName, [Globalization.CultureInfo]::InvariantCulture) + 0.01).ToString(
-    '0.00', [Globalization.CultureInfo]::InvariantCulture)
+  $parts = $versionName.Split('.')
+  $parts[-1] = ([int]$parts[-1] + 1).ToString()
+  $nextName = $parts -join '.'
   $nextCode = $versionCode + 1
   Set-Content -Encoding ascii (Join-Path $root 'version.properties') "versionName=$nextName`nversionCode=$nextCode"
   Write-Host "Version bumped: $versionName -> $nextName (versionCode $nextCode)" -ForegroundColor Yellow
