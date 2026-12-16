@@ -266,7 +266,16 @@ class BubbleOverlayView(
             setOnTouchListener(holdTouchListener)
         }
 
-        messageCard.addView(senderTextView)
+        // 必須明確指定 WRAP_CONTENT：垂直 LinearLayout 的預設 LayoutParams 是
+        // MATCH_PARENT，會讓發送者名稱在量測時被壓成訊息內容的寬度，
+        // 訊息只有一個字元時名稱與內容都會被擠成一直線而顯示不全。
+        messageCard.addView(
+            senderTextView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
         historyContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE

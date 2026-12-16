@@ -6604,6 +6604,57 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithText("個人聯絡人").assertExists()
         composeRule.onNodeWithText("0 位").assertExists()
     }
+
+    @Test
+    fun bubbleOverlayViewShowsFullSenderNameWhenMessageIsSingleCharacter() {
+        fun measureFor(msg: String): Pair<Int, Int> {
+            val view = com.example.service.BubbleOverlayView(
+                context = context,
+                onDragMoved = { _, _, _ -> },
+                onSwipePreviewOffset = { _, _, _ -> },
+                onSwipeAction = { _, _ -> },
+                onTapBubble = {},
+                onTapMessageText = {},
+                onTapEdgeHandle = {},
+                onInteractionStart = {},
+                onInteractionCancel = {},
+            )
+            val prefs = com.example.data.BubblePreferences(bubbleSizeDp = 60, showMessageContent = true)
+            val state = com.example.service.ActiveBubbleState(
+                conversationKey = "LINE:A美環",
+                source = AppSource.LINE,
+                senderName = "A美環",
+                packageName = AppSource.LINE.primaryPackageName,
+                latestMessage = msg,
+                subSender = null,
+                unreadCount = 2,
+                avatarBitmap = null,
+                timestamp = 1_000L,
+                showMessageOnLeft = true,
+            )
+            view.bind(state, prefs)
+            view.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.AT_MOST),
+                android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.AT_MOST),
+            )
+            val senderField = com.example.service.BubbleOverlayView::class.java
+                .getDeclaredField("senderTextView").apply { isAccessible = true }
+            val senderView = senderField.get(view) as android.widget.TextView
+            val messageField = com.example.service.BubbleOverlayView::class.java
+                .getDeclaredField("messageTextView").apply { isAccessible = true }
+            val messageView = messageField.get(view) as android.widget.TextView
+            // 發送者名稱不可被壓成單字寬而斷行
+            assertTrue(
+                "sender width=${senderView.measuredWidth} message=${messageView.measuredWidth}",
+                senderView.measuredWidth >= 8,
+            )
+            assertEquals(1, senderView.lineCount)
+            return view.measuredWidth to view.measuredHeight
+        }
+        val single = measureFor("我")
+        val multi = measureFor("晚上一起吃飯嗎？")
+        assertEquals("single=$single multi=$multi", multi, single)
+    }
 }
 
 
