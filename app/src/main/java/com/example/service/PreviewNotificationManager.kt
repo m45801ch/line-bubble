@@ -197,7 +197,18 @@ class PreviewNotificationManager(
         } else {
             ensureChannels()
         }
-        val channelId = resolveChannelId(source, quietPreview, alertSoundUri)
+        val requestedChannelId = resolveChannelId(source, quietPreview, alertSoundUri)
+        val channelId = if (isChannelBlocked(requestedChannelId)) {
+            val fallbackChannel = resolveChannelId(source, quietPreview, null)
+            if (fallbackChannel != requestedChannelId && !isChannelBlocked(fallbackChannel)) {
+                fallbackChannel
+            } else {
+                // 通知管道被系統關閉時，通知不會顯示；回傳 false 讓呼叫端保留 LINE 原始通知。
+                return false
+            }
+        } else {
+            requestedChannelId
+        }
         val isGroup = recentMessages.any { it.isGroupChat || !it.subSender.isNullOrBlank() }
         // 通知列文字顏色由 Android SystemUI 統一控制，App 無法用 Spannable 改色。
         // 改用彩色圓點 emoji 直接嵌在名稱前，SystemUI 會照常顯示 emoji 顏色，
@@ -354,6 +365,14 @@ class PreviewNotificationManager(
     fun conversationKeyForPreviewId(notificationId: Int): String? =
         activePreviewConversations[notificationId]
 
+    /** 取出並清除「通知 id → 對話鍵」對應（通知被使用者滑掉時使用）。 */
+    fun consumePreviewConversationKey(notificationId: Int): String? =
+        activePreviewConversations.remove(notificationId)
+
+    /** 指定對話目前是否有顯示中的預覽通知。 */
+    fun hasActivePreview(conversationKey: String): Boolean =
+        activePreviewConversations.containsValue(conversationKey)
+
     /**
      * 取出並清除「本 App 主動取消」標記。
      *
@@ -406,14 +425,23 @@ class PreviewNotificationManager(
     }
 
     fun hasPostNotificationPermission(): Boolean {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
         } else {
-            NotificationManagerCompat.from(context).areNotificationsEnabled()
+            true
         }
+    }
+
+    private fun isChannelBlocked(channelId: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return false
+        val channel = manager.getNotificationChannel(channelId) ?: return false
+        return channel.importance == NotificationManager.IMPORTANCE_NONE
     }
 
     private fun notificationIdFor(conversationKey: String): Int {

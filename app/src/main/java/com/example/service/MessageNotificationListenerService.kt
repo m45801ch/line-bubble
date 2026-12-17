@@ -39,20 +39,33 @@ class MessageNotificationListenerService : NotificationListenerService() {
     private val activeNotificationSignatures = ConcurrentHashMap<String, ActiveNotificationSignature>()
     private val groupShortcutBindings = ConcurrentHashMap<String, GroupShortcutBinding>()
     /**
-     * 由本 App 主動取消的來源通知 key。
+     * 由本 App 主動取消的來源通知 key → 忽略移除回呼的期限。
      *
      * 「替換原始通知」模式會主動取消 LINE 的通知，這同樣會觸發
-     * [onNotificationRemoved]；用這個集合區分「我們自己取消的」與
+     * [onNotificationRemoved]；用這個表區分「我們自己取消的」與
      * 「使用者點擊／清除的」，避免誤刪剛建立好的預覽通知。
+     *
+     * 同一個 key 可能因通知更新而被取消多次，系統也可能連續送出多個
+     * 移除回呼；因此保留一小段期限，期限內的移除回呼都視為本 App 主動取消。
      */
-    private val selfCancelledNotificationKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val selfCancelledNotificationKeys =
+        java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /**
      * 取消來源 App 的通知，並記錄為「本 App 主動取消」。
      */
     private fun cancelSourceNotification(key: String) {
-        selfCancelledNotificationKeys.add(key)
+        val now = System.currentTimeMillis()
+        pruneExpiredSelfCancelled(now)
+        selfCancelledNotificationKeys[key] = now + SELF_CANCEL_GRACE_MS
         runCatching { cancelNotification(key) }
+    }
+
+    private fun pruneExpiredSelfCancelled(now: Long) {
+        val iterator = selfCancelledNotificationKeys.entries.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next().value < now) iterator.remove()
+        }
     }
 
     override fun onCreate() {
@@ -66,14 +79,17 @@ class MessageNotificationListenerService : NotificationListenerService() {
         activeServiceRef = WeakReference(this)
         appContextRef = WeakReference(applicationContext)
         scanActiveNotificationSounds()
-        // 服務重新綁定後，若目前是「替換原始通知」模式，
-        // 需清除通知列中殘留的原版通知，避免同時看到兩份。
-        val app = applicationContext as? LinePreviewApp
-        if (app != null) {
-            serviceScope.launch {
-                val prefs = app.preferencesRepository.preferencesFlow.first()
-                if (prefs.replaceOriginalNotification && !prefs.keepOriginalNotification) {
-                    AppSource.entries.forEach { cancelOriginalNotificationsForSource(it) }
+        // 只有使用者主動切換到「替換原始通知」且當時服務未連線時，才在重新連線後清除殘留原版通知。
+        // 不可在每次服務重連都清除，否則系統重建服務時會把尚未處理的 LINE 通知一併刪掉。
+        if (pendingOriginalCancelOnConnect) {
+            pendingOriginalCancelOnConnect = false
+            val app = applicationContext as? LinePreviewApp
+            if (app != null) {
+                serviceScope.launch {
+                    val prefs = app.preferencesRepository.preferencesFlow.first()
+                    if (prefs.replaceOriginalNotification && !prefs.keepOriginalNotification) {
+                        AppSource.entries.forEach { cancelOriginalNotificationsForSource(it) }
+                    }
                 }
             }
         }
@@ -104,7 +120,12 @@ class MessageNotificationListenerService : NotificationListenerService() {
         if (key != null) {
             val app = applicationContext as? LinePreviewApp
             val signature = activeNotificationSignatures.remove(key)
-            val wasSelfCancelled = selfCancelledNotificationKeys.remove(key)
+            val now = System.currentTimeMillis()
+            val selfCancelledUntil = selfCancelledNotificationKeys[key]
+            val wasSelfCancelled = selfCancelledUntil != null && now <= selfCancelledUntil
+            if (!wasSelfCancelled) {
+                selfCancelledNotificationKeys.remove(key)
+            }
 
             // 情況一：本 App 自己的預覽通知被移除（使用者在通知欄滑掉我們的預覽）。
             // 此時 activeNotificationSignatures 查不到（那裡只追蹤來源 App 通知），
@@ -112,7 +133,7 @@ class MessageNotificationListenerService : NotificationListenerService() {
             if (sbn.packageName == packageName && app != null) {
                 val previewManager = app.previewNotificationManager
                 val previewConversationKey =
-                    previewManager.conversationKeyForPreviewId(sbn.id)
+                    previewManager.consumePreviewConversationKey(sbn.id)
                 val selfCancelledPreview =
                     previewManager.consumeSelfCancelledPreview(sbn.id)
                 if (!selfCancelledPreview && previewConversationKey != null) {
@@ -180,20 +201,39 @@ class MessageNotificationListenerService : NotificationListenerService() {
                 app.preferencesRepository.setCapturedOriginalSoundUri(source, capturedSoundUri.toString())
             }
 
-            // Handle group summary notifications separately when replacing original notifications
-            if ((sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) {
+            // Handle group summary notifications separately when replacing original notifications.
+            // 若摘要本身帶有訊息內容且目前沒有子通知，仍要解析它，不能直接丟掉。
+            val isGroupSummary = (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+            var summaryExtracted: ExtractedNotificationResult? = null
+            if (isGroupSummary) {
                 val sourceEnabled = when (source) {
                     AppSource.LINE -> prefs.captureLineEnabled
                     AppSource.LINE_WORKS -> prefs.captureLineWorksEnabled
                 }
                 val shouldCancelOriginal = prefs.replaceOriginalNotification && !prefs.keepOriginalNotification
-                if (sourceEnabled && shouldCancelOriginal && app.previewNotificationManager.hasPostNotificationPermission()) {
-                    cancelSummaryIfNoChildren(sbn)
+                val hasActiveChildren = runCatching { activeNotifications }.getOrNull()?.any {
+                    it.packageName == sbn.packageName &&
+                        it.groupKey == sbn.groupKey &&
+                        it.key != sbn.key &&
+                        (it.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0
+                } == true
+                if (hasActiveChildren) {
+                    if (sourceEnabled && shouldCancelOriginal && app.previewNotificationManager.hasPostNotificationPermission()) {
+                        // 延後再清除摘要，避免 LINE 同時張貼子通知時，摘要被取消而一併把子通知清掉。
+                        scheduleCancelSummaryIfNoChildren(sbn)
+                    }
+                    return@launch
                 }
-                return@launch
+                summaryExtracted = NotificationContentExtractor.extract(sbn, allowGroupSummary = true)
+                if (summaryExtracted == null || summaryExtracted.payloads.isEmpty()) {
+                    if (sourceEnabled && shouldCancelOriginal && app.previewNotificationManager.hasPostNotificationPermission()) {
+                        scheduleCancelSummaryIfNoChildren(sbn)
+                    }
+                    return@launch
+                }
             }
 
-            val rawExtracted = NotificationContentExtractor.extract(sbn) ?: return@launch
+            val rawExtracted = summaryExtracted ?: NotificationContentExtractor.extract(sbn) ?: return@launch
             val shortcutMapKey = rawExtracted.shortcutId?.let { "${rawExtracted.source.name}:$it" }
             val knownShortcutGroup = shortcutMapKey?.let { groupShortcutBindings[it] }
 
@@ -299,8 +339,12 @@ class MessageNotificationListenerService : NotificationListenerService() {
             )
             val prevSig = activeNotificationSignatures.put(sbn.key, newSig)
             if (prevSig == newSig) {
-                // 重複通知（內容未變）：替換模式下仍須確保原版通知已被移除。
-                if (prefs.replaceOriginalNotification && !prefs.keepOriginalNotification) {
+                // 重複通知（內容未變）：只有當本 App 的預覽通知確實顯示中，
+                // 才移除原版通知；否則保留原版通知，避免兩邊都沒有通知。
+                if (prefs.replaceOriginalNotification &&
+                    !prefs.keepOriginalNotification &&
+                    app.previewNotificationManager.hasActivePreview(conversationKey)
+                ) {
                     cancelOriginalAndOrphanSummary(sbn)
                 }
                 return@launch
@@ -332,15 +376,11 @@ class MessageNotificationListenerService : NotificationListenerService() {
                 )
 
                 val chatEnhancedEnabled = app.messageRepository.isEnhancedNotificationEnabled(conversationKey)
-                // 「替換原始通知」模式下，即使此對話關閉了增強通知，
-                // 仍須移除來源 App 的原版通知，否則使用者會同時看到兩份通知。
                 val shouldReplaceOriginal =
                     prefs.replaceOriginalNotification && !prefs.keepOriginalNotification
 
                 if (!chatEnhancedEnabled) {
-                    if (shouldReplaceOriginal) {
-                        cancelOriginalAndOrphanSummary(sbn)
-                    }
+                    // 此對話已關閉增強通知：保留原版 LINE 通知，否則使用者什麼都收不到。
                     return@launch
                 }
 
@@ -365,9 +405,10 @@ class MessageNotificationListenerService : NotificationListenerService() {
                         )
                     }
 
-                    // 替換模式下必須移除原版通知；預覽通知是否成功張貼都應取消，
-                    // 避免預覽失敗時反而同時留下兩份通知。
-                    if (shouldReplaceOriginal) {
+                    // 替換模式：只有本 App 的預覽通知成功張貼後，才移除原版通知。
+                    // 預覽張貼失敗（例如缺少通知權限或沒有未讀訊息）時保留原版通知，
+                    // 否則使用者會完全收不到提醒。
+                    if (shouldReplaceOriginal && stackedPosted) {
                         cancelOriginalAndOrphanSummary(sbn)
                     }
 
@@ -377,8 +418,10 @@ class MessageNotificationListenerService : NotificationListenerService() {
                             preloadedPrefs = prefs.bubble,
                         )
                     }
-                } else if (shouldReplaceOriginal) {
-                    // 沒有新訊息時（例如重複通知），仍需確保原版通知已被移除。
+                } else if (shouldReplaceOriginal &&
+                    app.previewNotificationManager.hasActivePreview(conversationKey)
+                ) {
+                    // 沒有新訊息時（例如重複通知），僅在已有顯示中的預覽通知時才移除原版通知。
                     cancelOriginalAndOrphanSummary(sbn)
                 }
             } finally {
@@ -406,10 +449,17 @@ class MessageNotificationListenerService : NotificationListenerService() {
                 if (!hasOtherChildren) {
                     sameGroup
                         .filter { (it.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0 }
-                        .forEach { cancelSourceNotification(it.key) }
+                        .forEach { scheduleCancelSummaryIfNoChildren(it) }
                 }
             }
         } catch (_: SecurityException) {
+        }
+    }
+
+    private fun scheduleCancelSummaryIfNoChildren(summarySbn: StatusBarNotification) {
+        serviceScope.launch {
+            kotlinx.coroutines.delay(SUMMARY_CANCEL_DELAY_MS)
+            cancelSummaryIfNoChildren(summarySbn)
         }
     }
 
@@ -490,12 +540,22 @@ class MessageNotificationListenerService : NotificationListenerService() {
     }
 
     companion object {
+        /** 本 App 主動取消來源通知後，忽略其移除回呼的期限。 */
+        private const val SELF_CANCEL_GRACE_MS = 10_000L
+
+        /** 等待 LINE 子通知張貼完成後，再決定是否清除群組摘要。 */
+        private const val SUMMARY_CANCEL_DELAY_MS = 1_500L
+
         @Volatile
         private var activeServiceRef: WeakReference<MessageNotificationListenerService>? = null
 
         /** 供靜態方法取得 Application context（用於 requestRebind）。 */
         @Volatile
         private var appContextRef: WeakReference<Context>? = null
+
+        /** 服務未連線時收到「清除原版通知」要求，待重新連線後執行一次。 */
+        @Volatile
+        private var pendingOriginalCancelOnConnect = false
 
         fun refreshActiveNotificationSounds() {
             activeServiceRef?.get()?.scanActiveNotificationSounds()
@@ -569,7 +629,8 @@ class MessageNotificationListenerService : NotificationListenerService() {
             val service = activeServiceRef?.get()
             if (service == null) {
                 // 服務尚未連線（例如 App 剛啟動、還沒收到任何通知），
-                // 先要求系統重新綁定，之後 onListenerConnected 會套用目前的政策。
+                // 記下意圖並要求系統重新綁定，由 onListenerConnected 執行一次清除。
+                pendingOriginalCancelOnConnect = true
                 requestRebindIfPossible()
                 return
             }

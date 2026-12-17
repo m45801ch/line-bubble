@@ -310,6 +310,46 @@ class ExampleRobolectricTest {
         assertEquals("最新訊息保留在最後", newTimestamp, stored.last().timestamp)
     }
 
+    /**
+     * LINE MessagingStyle 使用固定訊息時間戳：短時間內連續兩則相同內容的新訊息，
+     * 時間戳不同就必須各自保留；只有時間戳完全相同的重送通知才視為重複。
+     */
+    @Test
+    fun stableTimestampRepeatedTextWithinSecondsIsKeptAndExactRepostDropped() = runTest {
+        val key = MessageRepository.buildConversationKey(AppSource.LINE, "小美")
+        fun payload(timestamp: Long) = IncomingMessagePayload(
+            source = AppSource.LINE,
+            senderName = "小美",
+            messageText = "好",
+            packageName = AppSource.LINE.primaryPackageName,
+            timestamp = timestamp,
+            fromMultiLineStyle = true,
+            stableMessageTimestamp = true,
+        )
+
+        val first = repository.recordIncomingBatch(key, listOf(payload(100_000L)))
+        assertEquals(1, first.size)
+
+        // 1.5 秒後同一人再傳相同內容：時間戳不同，是新訊息。
+        val second = repository.recordIncomingBatch(key, listOf(payload(101_500L)))
+        assertEquals("相同內容的新訊息不應被當成重複丟棄", 1, second.size)
+
+        // 同一通知批次內兩則相同內容、時間戳相差 0.5 秒：兩則都要保留。
+        val batch = repository.recordIncomingBatch(
+            key,
+            listOf(payload(102_000L), payload(102_500L)),
+        )
+        assertEquals("同批次相同內容的不同訊息都應保留", 2, batch.size)
+
+        // 完全相同時間戳的重送通知才是重複。
+        val repost = repository.recordIncomingBatch(key, listOf(payload(102_500L)))
+        assertEquals("時間戳完全相同的重送應去重", 0, repost.size)
+
+        val stored = repository.observeConversationMessages(key).first()
+        assertEquals(4, stored.size)
+        assertEquals(listOf(100_000L, 101_500L, 102_000L, 102_500L), stored.map { it.timestamp })
+    }
+
     @Test
     fun bubblePreferencesPersistCustomSwipeOpacityAndTimers() = runTest {
         val prefsRepo = PreferencesRepository(context)

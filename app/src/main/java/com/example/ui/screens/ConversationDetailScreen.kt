@@ -971,6 +971,7 @@ private fun LineChatBubbleRow(
                     // Stickers keep their transparency: no bubble background, no border.
                     Box(
                         modifier = Modifier
+                            .weight(1f, fill = false)
                             .combinedClickable(
                                 onClick = {},
                                 onLongClick = onRequestActions,
@@ -988,6 +989,7 @@ private fun LineChatBubbleRow(
                     // LINE-style Speech Bubble
                     Box(
                         modifier = Modifier
+                            .weight(1f, fill = false)
                             .widthIn(max = 264.dp)
                             .graphicsLayer { scaleX = bubblePressScale; scaleY = bubblePressScale }
                             .shadow(elevation = 1.2.dp, shape = bubbleShape, clip = false)
@@ -1079,6 +1081,8 @@ private fun LineChatBubbleRow(
                     Text(
                         text = formattedTime,
                         style = MonoTimestampStyle.copy(fontSize = 11.sp),
+                        maxLines = 1,
+                        softWrap = false,
                         color = if (isGroup) {
                             brand.groupSecondaryText.copy(alpha = 0.88f)
                         } else {

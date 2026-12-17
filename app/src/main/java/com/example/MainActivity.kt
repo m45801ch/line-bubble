@@ -78,6 +78,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -444,13 +445,20 @@ fun LinePreviewRoot(
                 ) {
                     Scaffold(
                         contentWindowInsets = WindowInsets.safeDrawing,
-                        snackbarHost = { SnackbarHost(snackbarHostState) },
                     ) { innerPadding ->
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(innerPadding),
                         ) {
+                            // 提示訊息固定顯示在畫面最上方，避免遮住下方的「前往 LINE 對話」與直接回覆輸入框。
+                            SnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .zIndex(10f)
+                                    .padding(top = 4.dp),
+                            )
                             when (currentTab) {
                                 ROUTE_INBOX -> {
                                     val activeKey = selectedConversationKey
@@ -790,13 +798,20 @@ fun LinePreviewRoot(
                 ) {
                     Scaffold(
                         contentWindowInsets = WindowInsets.safeDrawing,
-                        snackbarHost = { SnackbarHost(snackbarHostState) },
                     ) { innerPadding ->
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(innerPadding),
                         ) {
+                            // 提示訊息固定顯示在畫面最上方，避免遮住下方的「前往 LINE 對話」與直接回覆輸入框。
+                            SnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .zIndex(10f)
+                                    .padding(top = 4.dp),
+                            )
                             NavHost(
                                 navController = navController,
                                 startDestination = ROUTE_INBOX,
@@ -997,11 +1012,18 @@ fun LinePreviewRoot(
                                     navController.popBackStack()
                                 }
 
-                                // 進入聊天室時標記為「正在瀏覽」，離開時清除。
-                                // 這樣同一個對話的新訊息就不會再彈出多餘的懸浮氣泡。
+                                // 進入聊天室時標記為「正在瀏覽」，離開或 App 退到背景時清除。
+                                // 這樣同一個對話的新訊息就不會再彈出多餘的懸浮氣泡；
+                                // App 在背景時也必須清除，否則新訊息會被誤判成已讀而完全沒有通知。
                                 androidx.compose.runtime.DisposableEffect(conversationKey) {
                                     viewModel.setActiveConversation(conversationKey)
                                     onDispose { viewModel.setActiveConversation(null) }
+                                }
+                                LifecycleEventEffect(Lifecycle.Event.ON_START) {
+                                    viewModel.setActiveConversation(conversationKey)
+                                }
+                                LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+                                    viewModel.setActiveConversation(null)
                                 }
 
                                 ConversationDetailScreen(

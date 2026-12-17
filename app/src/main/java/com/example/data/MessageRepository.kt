@@ -169,8 +169,9 @@ class MessageRepository(
                 if (cleanText.isEmpty()) continue
                 val cleanSub = payload.subSender?.trim()?.takeIf { it.isNotEmpty() }
                 val timeWindow = when {
-                    // LINE MessagingStyle 的訊息時間固定不變，只需容忍些微時間差
-                    payload.stableMessageTimestamp -> 4_000L
+                    // LINE MessagingStyle 的訊息時間固定不變：
+                    // 同一則通知重送時時間戳完全相同；新訊息即使內容相同，時間戳也會不同。
+                    payload.stableMessageTimestamp -> 0L
                     // InboxStyle 等多行文字沒有固定時間戳，改以較長時間窗比對重複通知
                     payload.fromMultiLineStyle -> 10 * 60 * 1000L
                     else -> 4_000L
@@ -217,10 +218,13 @@ class MessageRepository(
                     continue
                 }
 
+                // 固定時間戳的訊息只以完全相同的時間戳視為同訊息；
+                // 避免同一通知內連續兩則相同內容（例如「好」、「貼圖」）被誤刪。
+                val batchTimestampTolerance = if (payload.stableMessageTimestamp) 0L else 1_000L
                 val isDuplicateInBatch = toInsert.any { pending ->
                     pending.messageText == cleanText &&
                         pending.subSender == cleanSub &&
-                        kotlin.math.abs(payload.timestamp - pending.timestamp) <= 1_000L &&
+                        kotlin.math.abs(payload.timestamp - pending.timestamp) <= batchTimestampTolerance &&
                         (prepared == null || pending.attachmentHash == prepared.hash)
                 }
 

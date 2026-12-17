@@ -62,12 +62,15 @@ object NotificationContentExtractor {
         RegexOption.IGNORE_CASE,
     )
 
-    fun extract(sbn: StatusBarNotification): ExtractedNotificationResult? {
+    fun extract(
+        sbn: StatusBarNotification,
+        allowGroupSummary: Boolean = false,
+    ): ExtractedNotificationResult? {
         val source = AppSource.fromPackageName(sbn.packageName) ?: return null
         val notification = sbn.notification ?: return null
 
         if (sbn.isOngoing) return null
-        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return null
+        if (!allowGroupSummary && (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return null
 
         return extractFromNotification(
             notification = notification,
