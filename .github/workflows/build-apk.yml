@@ -56,12 +56,23 @@ jobs:
           java-version: "17"
           cache: gradle
 
+      # setup-android v3 defaulted packages to "tools platform-tools", but
+      # Google removed the deprecated "tools" package from the SDK
+      # repository, so sdkmanager fails with "Failed to find package
+      # 'tools'" (run #1). v4 drops "tools" from the default; packages is
+      # pinned explicitly so future default changes cannot break this.
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
 
       # compileSdk is API 36 minor 1; build tools 36.0.0 matches AGP 9.1.
+      # Licenses are accepted by setup-android; accept again here so this
+      # step also works if the action above is ever replaced.
       - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-36.1" "build-tools;36.0.0"
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36.1" "build-tools;36.0.0"
 
       - name: Read version
         id: version
