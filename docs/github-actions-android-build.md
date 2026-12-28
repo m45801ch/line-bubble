@@ -18,6 +18,7 @@
 - JDK 17（Temurin）：AGP 9.1.1＋Gradle wrapper 9.3.1 的最低需求；`app/build.gradle.kts` 的 Java 11 是編譯語言層級，不是跑 Gradle 的 JDK
 - Android SDK：`android-actions/setup-android@v4`（`packages: platform-tools` 明確指定）＋ `sdkmanager "platforms;android-36.1" "build-tools;36.0.0"`（compileSdk 36 minor 1）
 - 注意：不要用 setup-android v3 預設值——v3 的 `packages` 預設含已被 Google 從 SDK repository 移除的舊 `tools` 套件，首跑會在 Set up Android SDK 步驟以 `Failed to find package 'tools'` 失敗（2026-12-28 run #1 實測）；v4 已移除該預設，模板再明確 pin `packages: platform-tools` 防預設漂移
+- 注意：建置前先 `chmod +x gradlew`——`gradlew` 在 repo 內是 mode 100644（Windows 提交遺失執行位元），Linux runner 直接 `./gradlew` 會 `Permission denied` exit 126（2026-12-28 debug 重跑實測，SDK 步驟已通過後卡 Build APK）；模板在 Build APK 前加 Make gradlew executable 步驟
 - Gradle 快取：`actions/setup-java` 的 `cache: gradle`
 - 版號讀根目錄 `version.properties` 的 `versionName`，APK 命名 `Line-bubble-<version>.apk`（debug 為 `Line-bubble-<version>-debug.apk`）
 - 權限只有 `permissions: contents: write`（建 Release 用）
