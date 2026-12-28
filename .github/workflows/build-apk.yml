@@ -128,6 +128,12 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      # gradlew is committed without the executable bit (mode 100644, lost
+      # on Windows checkouts), so ./gradlew fails with Permission denied
+      # (exit 126) on the Linux runner. Restore it before building.
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
       - name: Build APK
         run: |
           if [ "$BUILD_TYPE" = "release" ]; then
