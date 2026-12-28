@@ -1,0 +1,172 @@
+# Build APK (debug / signed release) and publish GitHub Releases on version tags.
+#
+# Triggers:
+#   - workflow_dispatch: pick debug (no secrets needed) or release (signed).
+#   - push tag v*: always builds the signed release APK and creates/updates
+#     the GitHub Release for that tag with the APK attached.
+# There is intentionally no pull_request trigger, so PRs/forks never get
+# access to signing secrets.
+#
+# Required repository secrets for release builds (Settings > Secrets and
+# variables > Actions). The team never handles these values:
+#   ANDROID_KEYSTORE_BASE64  base64-encoded release keystore (.jks)
+#   ANDROID_STORE_PASSWORD   keystore password
+#   ANDROID_KEY_PASSWORD     key password (alias is fixed to "upload" in
+#                            app/build.gradle.kts)
+# Debug builds need no secrets.
+name: Build APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: Build type
+        required: true
+        default: debug
+        type: choice
+        options:
+          - debug
+          - release
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BUILD_TYPE: ${{ github.event_name == 'push' && 'release' || inputs.build_type }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      # AGP 9.1.1 + Gradle wrapper 9.3.1 require JDK 17.
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      # compileSdk is API 36 minor 1; build tools 36.0.0 matches AGP 9.1.
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-36.1" "build-tools;36.0.0"
+
+      - name: Read version
+        id: version
+        run: |
+          version="$(grep -E '^versionName=' version.properties | cut -d= -f2 | tr -d '[:space:]')"
+          if [ -z "$version" ]; then
+            echo "::error::versionName not found in version.properties"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building version $version ($BUILD_TYPE)"
+
+      # Release only: decode the keystore from secrets into a temp file and
+      # expose the env vars app/build.gradle.kts already reads. Secret values
+      # are never printed; GitHub also masks them in logs.
+      - name: Prepare release signing
+        if: env.BUILD_TYPE == 'release'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$ANDROID_KEYSTORE_BASE64" ] || missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -n "$ANDROID_STORE_PASSWORD" ] || missing="$missing ANDROID_STORE_PASSWORD"
+          [ -n "$ANDROID_KEY_PASSWORD" ] || missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+          keystore="$RUNNER_TEMP/upload.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          {
+            echo "KEYSTORE_PATH=$keystore"
+            echo "STORE_PASSWORD=$ANDROID_STORE_PASSWORD"
+            echo "KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      # Debug only: app/build.gradle.kts expects a repo-root debug.keystore
+      # (gitignored, not in the repo). Generate the standard debug keystore
+      # in the runner so debug builds work without any secrets. This debug
+      # signature cannot overwrite the release-signed app.
+      - name: Prepare debug signing
+        if: env.BUILD_TYPE == 'debug'
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Build APK
+        run: |
+          if [ "$BUILD_TYPE" = "release" ]; then
+            ./gradlew assembleRelease --no-daemon
+          else
+            ./gradlew assembleDebug --no-daemon
+          fi
+
+      - name: Name APK
+        id: apk
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          src="$(find "app/build/outputs/apk/$BUILD_TYPE" -maxdepth 1 -name '*.apk' | head -n 1)"
+          if [ -z "$src" ]; then
+            echo "::error::No APK found under app/build/outputs/apk/$BUILD_TYPE"
+            exit 1
+          fi
+          if [ "$BUILD_TYPE" = "release" ]; then
+            name="Line-bubble-$VERSION.apk"
+          else
+            name="Line-bubble-$VERSION-debug.apk"
+          fi
+          mkdir -p dist
+          cp "$src" "dist/$name"
+          echo "path=dist/$name" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          ls -l "dist/$name"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+
+      # Tag pushes only: create the Release for the tag, or update the APK
+      # on the existing Release (--clobber replaces the same-named asset).
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_PATH: ${{ steps.apk.outputs.path }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$APK_PATH" --clobber
+          else
+            gh release create "$tag" "$APK_PATH" \
+              --title "Line-bubble $VERSION" \
+              --generate-notes
+          fi
