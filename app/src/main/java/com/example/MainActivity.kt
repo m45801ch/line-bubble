@@ -97,6 +97,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.AppSource
+import com.example.data.ChatControlEntity
+import com.example.data.ChatSoundMode
 import com.example.data.ReplaceSoundMode
 import com.example.service.FloatingBubbleOverlayController
 import com.example.service.LaunchChatResult
@@ -330,6 +332,48 @@ fun LinePreviewRoot(
         }
     }
 
+    var pendingChatSoundControl by remember { mutableStateOf<ChatControlEntity?>(null) }
+    val chatSoundPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val target = pendingChatSoundControl
+        pendingChatSoundControl = null
+        if (result.resultCode == android.app.Activity.RESULT_OK && target != null) {
+            val pickedUri = result.data?.let { data ->
+                IntentCompat.getParcelableExtra(data, RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+            }
+            if (pickedUri != null) {
+                viewModel.setConversationSound(
+                    conversationKey = target.conversationKey,
+                    mode = ChatSoundMode.CUSTOM,
+                    customSoundUri = pickedUri.toString(),
+                )
+                val title = PreviewNotificationManager.resolveSoundTitle(context, pickedUri.toString())
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        if (title != null) "已設定「${target.senderName}」提示音：$title"
+                        else "已設定「${target.senderName}」自訂提示音",
+                    )
+                }
+            }
+        }
+    }
+
+    val openChatRingtonePicker: (ChatControlEntity) -> Unit = { control ->
+        pendingChatSoundControl = control
+        val currentUri = control.customSoundUri?.let {
+            runCatching { Uri.parse(it) }.getOrNull()
+        } ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "選擇「${control.senderName}」的提示音")
+            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+            putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, currentUri)
+        }
+        chatSoundPickerLauncher.launch(intent)
+    }
+
     val openSystemRingtonePicker = {
         val currentUri = uiState.preferences.customSystemSoundUri?.let {
             runCatching { Uri.parse(it) }.getOrNull()
@@ -367,6 +411,31 @@ fun LinePreviewRoot(
         if (!played) {
             scope.launch {
                 snackbarHostState.showSnackbar("無法在 App 內直接試聽此第三方音效，收到實際通知時將由系統播放")
+            }
+        }
+    }
+
+    val previewChatSound: (ChatControlEntity) -> Unit = { control ->
+        val uriString = control.customSoundUri
+        if (uriString.isNullOrBlank()) {
+            scope.launch { snackbarHostState.showSnackbar("尚未選擇自訂提示音") }
+        } else {
+            val uri = runCatching { Uri.parse(uriString) }.getOrNull()
+            val played = uri != null && runCatching {
+                activePreviewRingtone?.stop()
+                val ringtone = RingtoneManager.getRingtone(context, uri)
+                if (ringtone != null) {
+                    activePreviewRingtone = ringtone
+                    ringtone.play()
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+            if (!played) {
+                scope.launch {
+                    snackbarHostState.showSnackbar("無法在 App 內直接試聽此提示音，收到實際通知時將由系統播放")
+                }
             }
         }
     }
@@ -664,6 +733,15 @@ fun LinePreviewRoot(
                                                     maxMessages = maxMessages,
                                                 )
                                             },
+                                            onChatSoundChange = { control, mode, uri ->
+                                                viewModel.setConversationSound(
+                                                    conversationKey = control.conversationKey,
+                                                    mode = mode,
+                                                    customSoundUri = uri,
+                                                )
+                                            },
+                                            onPickChatSound = openChatRingtonePicker,
+                                            onPreviewChatSound = previewChatSound,
                                         )
                                     }
                                 }
@@ -978,6 +1056,15 @@ fun LinePreviewRoot(
                                             maxMessages = maxMessages,
                                         )
                                     },
+                                    onChatSoundChange = { control, mode, uri ->
+                                        viewModel.setConversationSound(
+                                            conversationKey = control.conversationKey,
+                                            mode = mode,
+                                            customSoundUri = uri,
+                                        )
+                                    },
+                                    onPickChatSound = openChatRingtonePicker,
+                                    onPreviewChatSound = previewChatSound,
                                 )
                             }
 

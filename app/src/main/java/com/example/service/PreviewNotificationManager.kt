@@ -20,6 +20,8 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.AppSource
 import com.example.data.AvatarStore
+import com.example.data.ChatControlEntity
+import com.example.data.ChatSoundMode
 import com.example.data.MessageRepository
 import com.example.data.PendingIntentStore
 import com.example.data.ReplaceSoundMode
@@ -46,9 +48,15 @@ class PreviewNotificationManager(
     private val selfCancelledPreviewIds =
         java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
 
+    data class PreviewAlertConfig(
+        val quiet: Boolean,
+        val soundUri: Uri?,
+    )
+
     fun ensureChannels(
         lineAlertSoundUri: Uri? = null,
         worksAlertSoundUri: Uri? = null,
+        preservedSoundUris: Set<Uri> = emptySet(),
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -60,13 +68,20 @@ class PreviewNotificationManager(
 
         val lineDynamicId = resolveAlertChannelId(AppSource.LINE, lineAlertSoundUri)
         val worksDynamicId = resolveAlertChannelId(AppSource.LINE_WORKS, worksAlertSoundUri)
+        val preservedLineIds = preservedSoundUris
+            .map { resolveAlertChannelId(AppSource.LINE, it) }
+            .toSet() + lineDynamicId
+        val preservedWorksIds = preservedSoundUris
+            .map { resolveAlertChannelId(AppSource.LINE_WORKS, it) }
+            .toSet() + worksDynamicId
 
-        // Clean up stale custom alert channels so system notification settings stay tidy
+        // Clean up stale custom alert channels so system notification settings stay tidy.
+        // Keep channels still used by global or per-conversation custom sounds.
         manager.notificationChannels
             .map { it.id }
             .filter { id ->
-                (id.startsWith(PREFIX_LINE_ALERT_CUSTOM) && id != lineDynamicId) ||
-                    (id.startsWith(PREFIX_WORKS_ALERT_CUSTOM) && id != worksDynamicId)
+                (id.startsWith(PREFIX_LINE_ALERT_CUSTOM) && id !in preservedLineIds) ||
+                    (id.startsWith(PREFIX_WORKS_ALERT_CUSTOM) && id !in preservedWorksIds)
             }
             .forEach { oldId ->
                 manager.deleteNotificationChannel(oldId)
@@ -153,6 +168,62 @@ class PreviewNotificationManager(
         manager.createNotificationChannels(channels)
     }
 
+    /**
+     * 解析某個對話實際要使用的提示音設定。
+     *
+     * 個別聊天提示音只在「替換原始通知」開啟且「保留原始通知」關閉時生效；
+     * 全域關閉替換提示音（baseQuiet = true）時仍維持靜音。
+     */
+    fun resolvePreviewAlert(
+        source: AppSource,
+        prefs: UserPreferences,
+        baseQuiet: Boolean,
+        chatControl: ChatControlEntity? = null,
+    ): PreviewAlertConfig {
+        val replaceOnly = prefs.replaceOriginalNotification && !prefs.keepOriginalNotification
+        if (replaceOnly && chatControl != null) {
+            when (chatControl.soundMode) {
+                ChatSoundMode.SILENT -> return PreviewAlertConfig(quiet = true, soundUri = null)
+                ChatSoundMode.CUSTOM -> {
+                    val customUri = chatControl.customSoundUri
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    if (customUri != null) {
+                        return if (baseQuiet) {
+                            PreviewAlertConfig(quiet = true, soundUri = null)
+                        } else {
+                            PreviewAlertConfig(quiet = false, soundUri = customUri)
+                        }
+                    }
+                }
+                ChatSoundMode.FOLLOW_GLOBAL -> Unit
+            }
+        }
+        return if (baseQuiet) {
+            PreviewAlertConfig(quiet = true, soundUri = null)
+        } else {
+            PreviewAlertConfig(quiet = false, soundUri = resolveAlertSoundUri(source, prefs))
+        }
+    }
+
+    suspend fun refreshChannelsForPreferences(prefs: UserPreferences) {
+        val preservedSoundUris = runCatching { collectCustomSoundUris() }.getOrDefault(emptySet())
+        ensureChannels(
+            lineAlertSoundUri = resolveAlertSoundUri(AppSource.LINE, prefs),
+            worksAlertSoundUri = resolveAlertSoundUri(AppSource.LINE_WORKS, prefs),
+            preservedSoundUris = preservedSoundUris,
+        )
+    }
+
+    private suspend fun collectCustomSoundUris(): Set<Uri> =
+        messageRepository.getAllChatControls()
+            .mapNotNull { control ->
+                control.customSoundUri
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            }
+            .toSet()
+
     fun resolveAlertSoundUri(source: AppSource, prefs: UserPreferences): Uri? {
         val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         val systemUri = prefs.customSystemSoundUri?.takeIf { it.isNotBlank() }?.let {
@@ -189,13 +260,20 @@ class PreviewNotificationManager(
 
         val latest = recentMessages.last()
         val source = latest.source
+        val preservedSoundUris = runCatching { collectCustomSoundUris() }.getOrDefault(emptySet())
         if (!quietPreview) {
             when (source) {
-                AppSource.LINE -> ensureChannels(lineAlertSoundUri = alertSoundUri)
-                AppSource.LINE_WORKS -> ensureChannels(worksAlertSoundUri = alertSoundUri)
+                AppSource.LINE -> ensureChannels(
+                    lineAlertSoundUri = alertSoundUri,
+                    preservedSoundUris = preservedSoundUris,
+                )
+                AppSource.LINE_WORKS -> ensureChannels(
+                    worksAlertSoundUri = alertSoundUri,
+                    preservedSoundUris = preservedSoundUris,
+                )
             }
         } else {
-            ensureChannels()
+            ensureChannels(preservedSoundUris = preservedSoundUris)
         }
         val requestedChannelId = resolveChannelId(source, quietPreview, alertSoundUri)
         val channelId = if (isChannelBlocked(requestedChannelId)) {

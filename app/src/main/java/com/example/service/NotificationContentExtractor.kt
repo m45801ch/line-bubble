@@ -264,11 +264,35 @@ object NotificationContentExtractor {
             ?.toString()?.trim().orEmpty()
         if (bigText.isEmpty()) return payloads
         val last = payloads.last()
-        val (_, body) = splitSubSenderIfPresent(bigText, title)
-        if (body.length <= last.messageText.length) return payloads
-        val probe = last.messageText.take(20)
-        if (probe.isEmpty() || !body.startsWith(probe)) return payloads
-        return payloads.dropLast(1) + last.copy(messageText = body)
+        // 先比對原始 BIG_TEXT，再比對去掉「發送者：」前綴的版本。
+        // 訊息本身可能以「結算如下：」開頭，不可直接把冒號前文字當成發送者而刪掉。
+        val candidates = listOf(bigText) + run {
+            val (_, body) = splitSubSenderIfPresent(bigText, title)
+            if (body != bigText) listOf(body) else emptyList()
+        }
+        val probe = last.messageText
+            .trimEnd()
+            .removeSuffix("…")
+            .removeSuffix("...")
+            .trimEnd()
+        val normalizedProbe = normalizeForBigTextMatch(probe)
+        if (probe.isEmpty() || normalizedProbe.length < 6) return payloads
+        // LINE 預覽可能改寫標點或空白（例如全形「？」変成半形「?」、「5 招」變成「5招」），
+        // 因此先用原字串比對，失敗再忽略空白與標點比對開頭，避免誤判為截斷預覽。
+        val matched = candidates.firstOrNull { candidate ->
+            candidate.length > last.messageText.length &&
+                (candidate.startsWith(probe) ||
+                    normalizeForBigTextMatch(candidate).startsWith(normalizedProbe))
+        } ?: return payloads
+        return payloads.dropLast(1) + last.copy(messageText = matched)
+    }
+
+    private fun normalizeForBigTextMatch(text: String): String {
+        val builder = StringBuilder(text.length)
+        for (ch in text) {
+            if (ch.isLetterOrDigit()) builder.append(ch.lowercaseChar())
+        }
+        return builder.toString()
     }
 
     private fun extractMessageAttachment(
@@ -469,6 +493,9 @@ object NotificationContentExtractor {
         val colonIndex = text.indexOf(": ").takeIf { it in 1..24 }
             ?: text.indexOf("：").takeIf { it in 1..24 }
         if (colonIndex != null) {
+            // 「標題：」後緊接換行代表是訊息內容（例如「結算如下：\n- ...」），不是發送者前綴。
+            val charAfterColon = text.getOrNull(colonIndex + 1)
+            if (charAfterColon == '\n' || charAfterColon == '\r') return null to text
             val candidateSender = text.substring(0, colonIndex).trim()
             val remainder = text.substring(colonIndex + if (text[colonIndex] == ':') 2 else 1).trim()
             if (candidateSender.isNotEmpty() && candidateSender != title && remainder.isNotEmpty() && !candidateSender.contains("http")) {

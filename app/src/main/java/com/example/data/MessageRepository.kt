@@ -94,6 +94,11 @@ class MessageRepository(
     suspend fun isEnhancedNotificationEnabled(conversationKey: String): Boolean =
         chatControlDao.getControl(conversationKey)?.enhancedNotificationEnabled ?: true
 
+    suspend fun getChatControl(conversationKey: String): ChatControlEntity? =
+        chatControlDao.getControl(conversationKey)
+
+    suspend fun getAllChatControls(): List<ChatControlEntity> = chatControlDao.getAllControlsOnce()
+
     suspend fun setEnhancedNotificationEnabled(
         conversationKey: String,
         senderName: String,
@@ -101,9 +106,14 @@ class MessageRepository(
         isGroupChat: Boolean,
         enabled: Boolean,
     ) {
+        val existing = chatControlDao.getControl(conversationKey)
         chatControlDao.upsert(
-            ChatControlEntity(
+            (existing ?: ChatControlEntity(
                 conversationKey = conversationKey,
+                senderName = senderName,
+                source = source,
+                isGroupChat = isGroupChat,
+            )).copy(
                 senderName = senderName,
                 source = source,
                 isGroupChat = isGroupChat,
@@ -266,6 +276,8 @@ class MessageRepository(
                         // 保留使用者為此對話設定的專屬保留規則，避免每則新訊息都把它重設
                         retentionHours = existingControl?.retentionHours ?: -1,
                         maxRetainedMessages = existingControl?.maxRetainedMessages ?: -1,
+                        soundMode = existingControl?.soundMode ?: ChatSoundMode.FOLLOW_GLOBAL,
+                        customSoundUri = existingControl?.customSoundUri,
                         updatedAt = latest.timestamp,
                     ),
                 )
@@ -615,6 +627,16 @@ class MessageRepository(
     suspend fun setConversationMaxRetainedMessages(conversationKey: String, count: Int) {
         val safe = normalizeConversationMaxMessages(count)
         chatControlDao.updateMaxRetainedMessages(conversationKey, safe)
+    }
+
+    /** 設定單一對話的提示音模式與自訂提示音 URI。 */
+    suspend fun setConversationSound(
+        conversationKey: String,
+        mode: ChatSoundMode,
+        customSoundUri: String?,
+    ) {
+        val cleanUri = customSoundUri?.trim()?.takeIf { it.isNotEmpty() }
+        chatControlDao.updateSound(conversationKey, mode, cleanUri)
     }
 
     /** -1 = 跟隨分類／全域；0 = 不限則數；≥1 = 指定則數（夾在允許範圍）。 */

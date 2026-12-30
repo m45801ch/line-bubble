@@ -10,10 +10,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [MessageRecord::class, ChatControlEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
-@TypeConverters(AppSourceConverter::class, AttachmentKindConverter::class)
+@TypeConverters(AppSourceConverter::class, AttachmentKindConverter::class, ChatSoundModeConverter::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
     abstract fun chatControlDao(): ChatControlDao
@@ -69,6 +69,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE chat_controls ADD COLUMN soundMode TEXT NOT NULL DEFAULT 'FOLLOW_GLOBAL'",
+                )
+                db.execSQL(
+                    "ALTER TABLE chat_controls ADD COLUMN customSoundUri TEXT",
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -76,7 +87,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "line_preview_local.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }
