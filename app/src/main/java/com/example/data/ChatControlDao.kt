@@ -31,10 +31,6 @@ interface ChatControlDao {
     @Query("UPDATE chat_controls SET retentionHours = :retentionHours WHERE conversationKey = :conversationKey")
     suspend fun updateRetentionHours(conversationKey: String, retentionHours: Int)
 
-    /** 設定此對話專屬的提示音模式與自訂提示音 URI。 */
-    @Query("UPDATE chat_controls SET soundMode = :soundMode, customSoundUri = :customSoundUri WHERE conversationKey = :conversationKey")
-    suspend fun updateSound(conversationKey: String, soundMode: ChatSoundMode, customSoundUri: String?)
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(control: ChatControlEntity)
 

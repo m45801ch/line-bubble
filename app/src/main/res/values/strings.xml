@@ -7,7 +7,8 @@
     <string name="channel_works_desc">在通知列以展開列表顯示 LINE WORKS 連續訊息</string>
     <string name="nav_inbox">訊息預覽</string>
     <string name="nav_bubble">懸浮氣泡</string>
-    <string name="nav_settings">隱私與設定</string>
+    <string name="nav_settings">設定</string>
+    <string name="nav_privacy">隱私</string>
     <string name="nav_chat_controls">個別聊天控制</string>
     <string name="action_grant_overlay">開啟懸浮氣泡權限</string>
     <string name="filter_all">全部</string>

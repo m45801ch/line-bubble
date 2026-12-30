@@ -83,16 +83,15 @@ class TestMessageSimulator(
                 prefs.replaceOriginalNotification && !prefs.keepOriginalNotification -> !prefs.replaceWithSoundEnabled
                 else -> prefs.quietPreviewEnabled
             }
-            val alertConfig = previewNotificationManager.resolvePreviewAlert(
-                source = source,
-                prefs = prefs,
-                baseQuiet = useQuiet,
-                chatControl = messageRepository.getChatControl(key),
-            )
+            val alertSoundUri = if (!useQuiet) {
+                previewNotificationManager.resolveAlertSoundUri(source, prefs)
+            } else {
+                null
+            }
             previewNotificationManager.postOrUpdatePreview(
                 conversationKey = key,
-                quietPreview = alertConfig.quiet,
-                alertSoundUri = alertConfig.soundUri,
+                quietPreview = useQuiet,
+                alertSoundUri = alertSoundUri,
                 openInApp = prefs.openPreviewNotificationInApp,
             )
         }
@@ -159,16 +158,15 @@ class TestMessageSimulator(
                 prefs.replaceOriginalNotification && !prefs.keepOriginalNotification -> !prefs.replaceWithSoundEnabled
                 else -> prefs.quietPreviewEnabled
             }
-            val alertConfig = previewNotificationManager.resolvePreviewAlert(
-                source = source,
-                prefs = prefs,
-                baseQuiet = useQuiet,
-                chatControl = messageRepository.getChatControl(key),
-            )
+            val alertSoundUri = if (!useQuiet) {
+                previewNotificationManager.resolveAlertSoundUri(source, prefs)
+            } else {
+                null
+            }
             previewNotificationManager.postOrUpdatePreview(
                 conversationKey = key,
-                quietPreview = alertConfig.quiet,
-                alertSoundUri = alertConfig.soundUri,
+                quietPreview = useQuiet,
+                alertSoundUri = alertSoundUri,
                 openInApp = prefs.openPreviewNotificationInApp,
             )
         }

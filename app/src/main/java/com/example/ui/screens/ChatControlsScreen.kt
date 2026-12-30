@@ -24,9 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -43,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -51,7 +48,6 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AvatarStore
 import com.example.data.ChatControlEntity
-import com.example.data.ChatSoundMode
 import com.example.data.AppSource
 import com.example.data.MessageRepository
 import com.example.data.UserPreferences
@@ -61,7 +57,6 @@ import com.example.ui.components.HelpIconButton
 import com.example.ui.components.SenderAvatar
 import com.example.ui.components.SettingsDropdown
 import com.example.ui.components.ThreeDotsMenuButton
-import com.example.service.PreviewNotificationManager
 
 /**
  * 「個別聊天控制」獨立頁：只管理個人聯絡人的增強通知開關。
@@ -75,9 +70,6 @@ fun ChatControlsScreen(
     onDeleteConversation: (String) -> Unit,
     /** 設定此對話專屬的則數上限；-1 表示跟隨分類／全域設定。 */
     onChatRetentionChange: (ChatControlEntity, Int, Int) -> Unit = { _, _, _ -> },
-    onChatSoundChange: (ChatControlEntity, ChatSoundMode, String?) -> Unit = { _, _, _ -> },
-    onPickChatSound: (ChatControlEntity) -> Unit = {},
-    onPreviewChatSound: (ChatControlEntity) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var pendingDeleteControl by remember { mutableStateOf<ChatControlEntity?>(null) }
@@ -149,7 +141,7 @@ fun ChatControlsScreen(
             )
             HelpIconButton(
                 title = stringResource(R.string.nav_chat_controls),
-                description = "可針對特定個人聯絡人與群組獨立開啟或關閉增強通知，並設定各自的提示音（跟隨全域、靜音或自訂提示音）。個別提示音只在「替換原始通知」開啟且關閉「保留 LINE 原始通知」時由本 App 播放。",
+                description = "可針對特定個人聯絡人獨立開啟或關閉增強通知。群組訊息已統一以群組為單位運作，可由「設定」→「進階」的「接收群組訊息」或進入群組聊天室切換。",
                 testTag = "help_chat_controls",
             )
         }
@@ -322,9 +314,6 @@ fun ChatControlsScreen(
                                 onToggle = { enabled -> onToggleChatEnhanced(control, enabled) },
                                 onDelete = { pendingDeleteControl = control },
                                 onChatRetentionChange = onChatRetentionChange,
-                                onChatSoundChange = onChatSoundChange,
-                                onPickChatSound = onPickChatSound,
-                                onPreviewChatSound = onPreviewChatSound,
                                 index = index,
                             )
                             if (index < personalControls.lastIndex) {
@@ -407,9 +396,6 @@ fun ChatControlsScreen(
                                 onToggle = { enabled -> onToggleChatEnhanced(control, enabled) },
                                 onDelete = { pendingDeleteControl = control },
                                 onChatRetentionChange = onChatRetentionChange,
-                                onChatSoundChange = onChatSoundChange,
-                                onPickChatSound = onPickChatSound,
-                                onPreviewChatSound = onPreviewChatSound,
                                 index = index + personalControls.size,
                             )
                             if (index < groupControls.lastIndex) {
@@ -432,12 +418,8 @@ private fun ChatControlRow(
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
     onChatRetentionChange: (ChatControlEntity, Int, Int) -> Unit,
-    onChatSoundChange: (ChatControlEntity, ChatSoundMode, String?) -> Unit,
-    onPickChatSound: (ChatControlEntity) -> Unit,
-    onPreviewChatSound: (ChatControlEntity) -> Unit,
     index: Int,
 ) {
-    val context = LocalContext.current
     // 依「對話專屬 → 分類 → 全域」計算實際生效的時長與則數
     val categoryHours = when {
         control.source == AppSource.LINE_WORKS -> preferences.effectiveWorksRetentionHours
@@ -553,99 +535,6 @@ private fun ChatControlRow(
         modifier = Modifier.padding(bottom = 4.dp),
         testTag = "chat_control_retention_dropdown_$index",
     )
-
-    val soundOptions = listOf(
-        ChatSoundMode.FOLLOW_GLOBAL,
-        ChatSoundMode.SILENT,
-        ChatSoundMode.CUSTOM,
-    )
-    val selectedSoundIndex = soundOptions.indexOf(control.soundMode).coerceAtLeast(0)
-    SettingsDropdown(
-        options = soundOptions,
-        selectedIndex = selectedSoundIndex,
-        onSelect = { optionIndex ->
-            when (soundOptions[optionIndex]) {
-                ChatSoundMode.FOLLOW_GLOBAL ->
-                    onChatSoundChange(control, ChatSoundMode.FOLLOW_GLOBAL, control.customSoundUri)
-                ChatSoundMode.SILENT ->
-                    onChatSoundChange(control, ChatSoundMode.SILENT, control.customSoundUri)
-                ChatSoundMode.CUSTOM -> {
-                    if (control.customSoundUri.isNullOrBlank()) {
-                        onPickChatSound(control)
-                    } else {
-                        onChatSoundChange(control, ChatSoundMode.CUSTOM, control.customSoundUri)
-                    }
-                }
-            }
-        },
-        label = { mode ->
-            when (mode) {
-                ChatSoundMode.FOLLOW_GLOBAL -> "提示音：跟隨全域"
-                ChatSoundMode.SILENT -> "提示音：靜音"
-                ChatSoundMode.CUSTOM -> "提示音：自訂"
-            }
-        },
-        modifier = Modifier.padding(bottom = 4.dp),
-        testTag = "chat_control_sound_dropdown_$index",
-    )
-
-    if (control.soundMode == ChatSoundMode.CUSTOM) {
-        val soundTitle = remember(control.customSoundUri) {
-            PreviewNotificationManager.resolveSoundTitle(
-                context = context,
-                uriString = control.customSoundUri,
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "目前提示音：${soundTitle ?: if (control.customSoundUri.isNullOrBlank()) "尚未選擇" else "自訂提示音"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "只在「替換原始通知」時由 App 播放",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            TextButton(
-                onClick = { onPickChatSound(control) },
-                modifier = Modifier.minimumInteractiveComponentSize()
-                    .testTag("chat_control_sound_pick_$index"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = if (control.customSoundUri.isNullOrBlank()) "選擇" else "更換",
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-            if (!control.customSoundUri.isNullOrBlank()) {
-                TextButton(
-                    onClick = { onPreviewChatSound(control) },
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                        .testTag("chat_control_sound_preview_$index"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.VolumeUp,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("試聽", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }
-    }
     }
 }
 

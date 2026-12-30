@@ -9,7 +9,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.LinePreviewApp
 import com.example.data.AppSource
 import com.example.data.AvatarStore
-import com.example.data.ChatSoundMode
 import com.example.data.BubbleSwipeAction
 import com.example.data.ConversationSummary
 import com.example.data.MessageRecord
@@ -568,7 +567,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 MessageNotificationListenerService.refreshActiveNotificationSounds()
             }
             val prefs = preferencesRepository.preferencesFlow.first()
-            previewNotificationManager.refreshChannelsForPreferences(prefs)
+            previewNotificationManager.ensureChannels(
+                lineAlertSoundUri = previewNotificationManager.resolveAlertSoundUri(AppSource.LINE, prefs),
+                worksAlertSoundUri = previewNotificationManager.resolveAlertSoundUri(AppSource.LINE_WORKS, prefs),
+            )
         }
     }
 
@@ -576,17 +578,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             preferencesRepository.setCustomSystemSoundUri(uri)
             val prefs = preferencesRepository.preferencesFlow.first()
-            previewNotificationManager.refreshChannelsForPreferences(prefs)
-        }
-    }
-
-    fun setConversationSound(
-        conversationKey: String,
-        mode: ChatSoundMode,
-        customSoundUri: String?,
-    ) {
-        viewModelScope.launch {
-            messageRepository.setConversationSound(conversationKey, mode, customSoundUri)
+            previewNotificationManager.ensureChannels(
+                lineAlertSoundUri = previewNotificationManager.resolveAlertSoundUri(AppSource.LINE, prefs),
+                worksAlertSoundUri = previewNotificationManager.resolveAlertSoundUri(AppSource.LINE_WORKS, prefs),
+            )
         }
     }
 

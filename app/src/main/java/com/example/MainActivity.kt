@@ -40,12 +40,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BubbleChart
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsPaused
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.NotificationsPaused
@@ -97,8 +99,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.AppSource
-import com.example.data.ChatControlEntity
-import com.example.data.ChatSoundMode
 import com.example.data.ReplaceSoundMode
 import com.example.service.FloatingBubbleOverlayController
 import com.example.service.LaunchChatResult
@@ -114,6 +114,7 @@ import com.example.ui.screens.BubbleSettingsScreen
 import com.example.ui.screens.ConversationDetailScreen
 import com.example.ui.screens.ChatControlsScreen
 import com.example.ui.screens.InboxScreen
+import com.example.ui.screens.PrivacyScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.LinePreviewTheme
 import com.example.ui.theme.MonoCounterStyle
@@ -123,6 +124,7 @@ private const val ROUTE_INBOX = "inbox"
 private const val ROUTE_BUBBLE = "bubble"
 private const val ROUTE_CHAT_CONTROLS = "chat_controls"
 private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_PRIVACY = "privacy"
 private const val ROUTE_ABOUT = "about"
 private const val ROUTE_DETAIL = "detail/{conversationKey}"
 
@@ -332,48 +334,6 @@ fun LinePreviewRoot(
         }
     }
 
-    var pendingChatSoundControl by remember { mutableStateOf<ChatControlEntity?>(null) }
-    val chatSoundPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        val target = pendingChatSoundControl
-        pendingChatSoundControl = null
-        if (result.resultCode == android.app.Activity.RESULT_OK && target != null) {
-            val pickedUri = result.data?.let { data ->
-                IntentCompat.getParcelableExtra(data, RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
-            }
-            if (pickedUri != null) {
-                viewModel.setConversationSound(
-                    conversationKey = target.conversationKey,
-                    mode = ChatSoundMode.CUSTOM,
-                    customSoundUri = pickedUri.toString(),
-                )
-                val title = PreviewNotificationManager.resolveSoundTitle(context, pickedUri.toString())
-                scope.launch {
-                    snackbarHostState.showSnackbar(
-                        if (title != null) "已設定「${target.senderName}」提示音：$title"
-                        else "已設定「${target.senderName}」自訂提示音",
-                    )
-                }
-            }
-        }
-    }
-
-    val openChatRingtonePicker: (ChatControlEntity) -> Unit = { control ->
-        pendingChatSoundControl = control
-        val currentUri = control.customSoundUri?.let {
-            runCatching { Uri.parse(it) }.getOrNull()
-        } ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
-            putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "選擇「${control.senderName}」的提示音")
-            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
-            putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, currentUri)
-        }
-        chatSoundPickerLauncher.launch(intent)
-    }
-
     val openSystemRingtonePicker = {
         val currentUri = uiState.preferences.customSystemSoundUri?.let {
             runCatching { Uri.parse(it) }.getOrNull()
@@ -411,31 +371,6 @@ fun LinePreviewRoot(
         if (!played) {
             scope.launch {
                 snackbarHostState.showSnackbar("無法在 App 內直接試聽此第三方音效，收到實際通知時將由系統播放")
-            }
-        }
-    }
-
-    val previewChatSound: (ChatControlEntity) -> Unit = { control ->
-        val uriString = control.customSoundUri
-        if (uriString.isNullOrBlank()) {
-            scope.launch { snackbarHostState.showSnackbar("尚未選擇自訂提示音") }
-        } else {
-            val uri = runCatching { Uri.parse(uriString) }.getOrNull()
-            val played = uri != null && runCatching {
-                activePreviewRingtone?.stop()
-                val ringtone = RingtoneManager.getRingtone(context, uri)
-                if (ringtone != null) {
-                    activePreviewRingtone = ringtone
-                    ringtone.play()
-                    true
-                } else {
-                    false
-                }
-            }.getOrDefault(false)
-            if (!played) {
-                scope.launch {
-                    snackbarHostState.showSnackbar("無法在 App 內直接試聽此提示音，收到實際通知時將由系統播放")
-                }
             }
         }
     }
@@ -733,15 +668,6 @@ fun LinePreviewRoot(
                                                     maxMessages = maxMessages,
                                                 )
                                             },
-                                            onChatSoundChange = { control, mode, uri ->
-                                                viewModel.setConversationSound(
-                                                    conversationKey = control.conversationKey,
-                                                    mode = mode,
-                                                    customSoundUri = uri,
-                                                )
-                                            },
-                                            onPickChatSound = openChatRingtonePicker,
-                                            onPreviewChatSound = previewChatSound,
                                         )
                                     }
                                 }
@@ -761,6 +687,33 @@ fun LinePreviewRoot(
                                                     context,
                                                     "https://github.com/m45801ch/line-bubble",
                                                 )
+                                            },
+                                        )
+                                    }
+                                }
+
+                                ROUTE_PRIVACY -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .widthIn(max = 640.dp)
+                                            .align(Alignment.Center),
+                                    ) {
+                                        PrivacyScreen(
+                                            uiState = uiState,
+                                            onOpenLeftMenu = openLeftDrawer,
+                                            onHistoryRetentionChange = viewModel::setHistoryRetentionHours,
+                                            onRetentionScopeChange = viewModel::setRetentionHoursFor,
+                                            onMaxRetainedMessagesChange = viewModel::setMaxRetainedMessages,
+                                            onMaxRetainedMessagesScopeChange = viewModel::setMaxRetainedMessagesFor,
+                                            onPurgeExpiredNow = {
+                                                viewModel.purgeExpiredNow()
+                                                scope.launch { snackbarHostState.showSnackbar("已清理過期歷史訊息") }
+                                            },
+                                            onClearAllHistory = {
+                                                viewModel.clearAllHistory()
+                                                selectedConversationKey = null
+                                                scope.launch { snackbarHostState.showSnackbar("已清除全部本機紀錄") }
                                             },
                                         )
                                     }
@@ -797,14 +750,6 @@ fun LinePreviewRoot(
                                                 scope.launch { snackbarHostState.showSnackbar("已重新掃描通知列中的 LINE / WORKS 音效") }
                                             },
                                             onPreviewCurrentSound = previewReplaceSound,
-                                            onHistoryRetentionChange = viewModel::setHistoryRetentionHours,
-                                            onRetentionScopeChange = viewModel::setRetentionHoursFor,
-                                            onMaxRetainedMessagesChange = viewModel::setMaxRetainedMessages,
-                                            onMaxRetainedMessagesScopeChange = viewModel::setMaxRetainedMessagesFor,
-                                            onPurgeExpiredNow = {
-                                                viewModel.purgeExpiredNow()
-                                                scope.launch { snackbarHostState.showSnackbar("已清理過期歷史訊息") }
-                                            },
                                             onThemeModeChange = viewModel::setThemeMode,
                                             onRequestNotificationAccess = openListenerSettings,
                                             onRequestPostNotification = requestPostNotifications,
@@ -815,11 +760,6 @@ fun LinePreviewRoot(
                                             onTriggerWorksTestBurst = {
                                                 viewModel.triggerLineWorksTestBurst()
                                                 scope.launch { snackbarHostState.showSnackbar("已發送 LINE WORKS 測試訊息") }
-                                            },
-                                            onClearAllHistory = {
-                                                viewModel.clearAllHistory()
-                                                selectedConversationKey = null
-                                                scope.launch { snackbarHostState.showSnackbar("已清除全部本機紀錄") }
                                             },
                                         )
                                     }
@@ -836,6 +776,7 @@ fun LinePreviewRoot(
                     currentRoute == ROUTE_BUBBLE ||
                     currentRoute == ROUTE_CHAT_CONTROLS ||
                     currentRoute == ROUTE_SETTINGS ||
+                    currentRoute == ROUTE_PRIVACY ||
                     currentRoute == ROUTE_ABOUT
 
                 LaunchedEffect(pendingDeepLinkKey) {
@@ -1006,14 +947,6 @@ fun LinePreviewRoot(
                                         scope.launch { snackbarHostState.showSnackbar("已重新掃描通知列中的 LINE / WORKS 音效") }
                                     },
                                     onPreviewCurrentSound = previewReplaceSound,
-                                    onHistoryRetentionChange = viewModel::setHistoryRetentionHours,
-                                            onRetentionScopeChange = viewModel::setRetentionHoursFor,
-                                            onMaxRetainedMessagesChange = viewModel::setMaxRetainedMessages,
-                                            onMaxRetainedMessagesScopeChange = viewModel::setMaxRetainedMessagesFor,
-                                    onPurgeExpiredNow = {
-                                        viewModel.purgeExpiredNow()
-                                        scope.launch { snackbarHostState.showSnackbar("已清理過期歷史訊息") }
-                                    },
                                     onThemeModeChange = viewModel::setThemeMode,
                                     onRequestNotificationAccess = openListenerSettings,
                                     onRequestPostNotification = requestPostNotifications,
@@ -1024,6 +957,21 @@ fun LinePreviewRoot(
                                     onTriggerWorksTestBurst = {
                                         viewModel.triggerLineWorksTestBurst()
                                         scope.launch { snackbarHostState.showSnackbar("已發送 LINE WORKS 測試訊息") }
+                                    },
+                                )
+                            }
+
+                            composable(ROUTE_PRIVACY) {
+                                PrivacyScreen(
+                                    uiState = uiState,
+                                    onOpenLeftMenu = openLeftDrawer,
+                                    onHistoryRetentionChange = viewModel::setHistoryRetentionHours,
+                                    onRetentionScopeChange = viewModel::setRetentionHoursFor,
+                                    onMaxRetainedMessagesChange = viewModel::setMaxRetainedMessages,
+                                    onMaxRetainedMessagesScopeChange = viewModel::setMaxRetainedMessagesFor,
+                                    onPurgeExpiredNow = {
+                                        viewModel.purgeExpiredNow()
+                                        scope.launch { snackbarHostState.showSnackbar("已清理過期歷史訊息") }
                                     },
                                     onClearAllHistory = {
                                         viewModel.clearAllHistory()
@@ -1056,15 +1004,6 @@ fun LinePreviewRoot(
                                             maxMessages = maxMessages,
                                         )
                                     },
-                                    onChatSoundChange = { control, mode, uri ->
-                                        viewModel.setConversationSound(
-                                            conversationKey = control.conversationKey,
-                                            mode = mode,
-                                            customSoundUri = uri,
-                                        )
-                                    },
-                                    onPickChatSound = openChatRingtonePicker,
-                                    onPreviewChatSound = previewChatSound,
                                 )
                             }
 
@@ -1507,6 +1446,21 @@ private fun LeftAppDrawerContent(
                 modifier = Modifier
                     .padding(NavigationDrawerItemDefaults.ItemPadding)
                     .testTag("nav_chat_controls_tab"),
+            )
+
+            NavigationDrawerItem(
+                selected = selectedRoute == ROUTE_PRIVACY,
+                onClick = { onSelectRoute(ROUTE_PRIVACY) },
+                icon = {
+                    Icon(
+                        imageVector = if (selectedRoute == ROUTE_PRIVACY) Icons.Rounded.Lock else Icons.Outlined.Lock,
+                        contentDescription = stringResource(R.string.nav_privacy),
+                    )
+                },
+                label = { Text(stringResource(R.string.nav_privacy)) },
+                modifier = Modifier
+                    .padding(NavigationDrawerItemDefaults.ItemPadding)
+                    .testTag("nav_privacy_tab"),
             )
 
             NavigationDrawerItem(

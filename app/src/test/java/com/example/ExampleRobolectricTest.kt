@@ -48,7 +48,6 @@ import com.example.data.AvatarStore
 import com.example.data.BubblePreferences
 import com.example.data.BubbleSwipeAction
 import com.example.data.ChatControlEntity
-import com.example.data.ChatSoundMode
 import com.example.data.ConversationSummary
 import com.example.data.IncomingAttachment
 import com.example.data.IncomingMessagePayload
@@ -79,6 +78,7 @@ import com.example.ui.screens.BubbleSettingsScreen
 import com.example.ui.screens.ChatControlsScreen
 import com.example.ui.screens.ConversationDetailScreen
 import com.example.ui.screens.InboxScreen
+import com.example.ui.screens.PrivacyScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.formatRetentionLabel
 import com.example.ui.screens.formatRetentionRule
@@ -826,164 +826,6 @@ class ExampleRobolectricTest {
 
         prefsRepo.setCustomSystemSoundUri(null)
         prefsRepo.setReplaceSoundMode(ReplaceSoundMode.SYSTEM_SOUND)
-    }
-
-    @Test
-    fun perConversationSoundSettingPersistsAndSurvivesNewMessagesAndEnhancedToggle() = runTest {
-        val key = MessageRepository.buildConversationKey(AppSource.LINE, "小辣椒")
-        repository.recordIncomingBatch(
-            key,
-            listOf(
-                IncomingMessagePayload(
-                    source = AppSource.LINE,
-                    senderName = "小辣椒",
-                    messageText = "第一則",
-                    packageName = AppSource.LINE.primaryPackageName,
-                    timestamp = 1_000L,
-                ),
-            ),
-        )
-        repository.setConversationRetention(key, hours = 6, maxMessages = 50)
-
-        val customUri = "content://media/internal/audio/media/77"
-        repository.setConversationSound(key, ChatSoundMode.CUSTOM, customUri)
-        var control = repository.getChatControl(key)
-        assertNotNull(control)
-        assertEquals(ChatSoundMode.CUSTOM, control!!.soundMode)
-        assertEquals(customUri, control.customSoundUri)
-
-        // 新訊息進來的 upsert 不可把提示音設定洗掉
-        repository.recordIncomingBatch(
-            key,
-            listOf(
-                IncomingMessagePayload(
-                    source = AppSource.LINE,
-                    senderName = "小辣椒",
-                    messageText = "第二則",
-                    packageName = AppSource.LINE.primaryPackageName,
-                    timestamp = 2_000L,
-                ),
-            ),
-        )
-        control = repository.getChatControl(key)
-        assertEquals(ChatSoundMode.CUSTOM, control!!.soundMode)
-        assertEquals(customUri, control.customSoundUri)
-
-        // 切換增強通知開關時也不可重設提示音或其他個別設定
-        repository.setEnhancedNotificationEnabled(
-            conversationKey = key,
-            senderName = "小辣椒",
-            source = AppSource.LINE,
-            isGroupChat = false,
-            enabled = false,
-        )
-        control = repository.getChatControl(key)
-        assertEquals(false, control!!.enhancedNotificationEnabled)
-        assertEquals(ChatSoundMode.CUSTOM, control.soundMode)
-        assertEquals(customUri, control.customSoundUri)
-        assertEquals(6, control.retentionHours)
-        assertEquals(50, control.maxRetainedMessages)
-
-        repository.setConversationSound(key, ChatSoundMode.SILENT, customUri)
-        assertEquals(ChatSoundMode.SILENT, repository.getChatControl(key)!!.soundMode)
-    }
-
-    @Test
-    fun perConversationAlertResolutionRespectsReplaceOriginalMode() {
-        val manager = PreviewNotificationManager(
-            context = context,
-            messageRepository = repository,
-            pendingIntentStore = PendingIntentStore(),
-            avatarStore = AvatarStore(),
-        )
-        val systemUri = "content://media/internal/audio/media/42"
-        val customUri = Uri.parse("content://media/internal/audio/media/77")
-        val replacePrefs = UserPreferences(
-            keepOriginalNotification = false,
-            replaceOriginalNotification = true,
-            replaceWithSoundEnabled = true,
-            replaceSoundMode = ReplaceSoundMode.SYSTEM_SOUND,
-            customSystemSoundUri = systemUri,
-        )
-        val customControl = ChatControlEntity(
-            conversationKey = "LINE:小辣椒",
-            senderName = "小辣椒",
-            source = AppSource.LINE,
-            soundMode = ChatSoundMode.CUSTOM,
-            customSoundUri = customUri.toString(),
-        )
-
-        val custom = manager.resolvePreviewAlert(AppSource.LINE, replacePrefs, false, customControl)
-        assertFalse(custom.quiet)
-        assertEquals(customUri, custom.soundUri)
-
-        val follow = manager.resolvePreviewAlert(
-            AppSource.LINE,
-            replacePrefs,
-            false,
-            customControl.copy(soundMode = ChatSoundMode.FOLLOW_GLOBAL),
-        )
-        assertFalse(follow.quiet)
-        assertEquals(Uri.parse(systemUri), follow.soundUri)
-
-        val silent = manager.resolvePreviewAlert(
-            AppSource.LINE,
-            replacePrefs,
-            false,
-            customControl.copy(soundMode = ChatSoundMode.SILENT),
-        )
-        assertTrue(silent.quiet)
-        assertNull(silent.soundUri)
-
-        // 同時保留原始通知時維持靜音，個別提示音不生效
-        val keepAndReplace = manager.resolvePreviewAlert(
-            AppSource.LINE,
-            replacePrefs.copy(keepOriginalNotification = true),
-            true,
-            customControl,
-        )
-        assertTrue(keepAndReplace.quiet)
-        assertNull(keepAndReplace.soundUri)
-
-        // 未啟用替換原始通知時，個別提示音不生效，回到全域設定
-        val noReplace = manager.resolvePreviewAlert(
-            AppSource.LINE,
-            replacePrefs.copy(replaceOriginalNotification = false, keepOriginalNotification = true),
-            false,
-            customControl,
-        )
-        assertFalse(noReplace.quiet)
-        assertEquals(Uri.parse(systemUri), noReplace.soundUri)
-    }
-
-    @Test
-    fun ensureChannelsPreservesPerConversationCustomSoundChannels() {
-        val manager = PreviewNotificationManager(
-            context = context,
-            messageRepository = repository,
-            pendingIntentStore = PendingIntentStore(),
-            avatarStore = AvatarStore(),
-        )
-        val chatAUri = Uri.parse("content://media/internal/audio/media/101")
-        val chatBUri = Uri.parse("content://media/internal/audio/media/202")
-        // 依序收到兩個不同自訂提示音的對話：建立新管道時不可刪掉另一個已存在的管道
-        manager.ensureChannels(lineAlertSoundUri = chatAUri)
-        manager.ensureChannels(
-            lineAlertSoundUri = chatBUri,
-            preservedSoundUris = setOf(chatAUri, chatBUri),
-        )
-        manager.ensureChannels(
-            lineAlertSoundUri = chatAUri,
-            preservedSoundUris = setOf(chatAUri, chatBUri),
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val sysMgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val customSounds = sysMgr.notificationChannels
-                .filter { it.id.startsWith(PreviewNotificationManager.PREFIX_LINE_ALERT_CUSTOM) }
-                .mapNotNull { it.sound }
-            assertTrue(chatAUri in customSounds)
-            assertTrue(chatBUri in customSounds)
-        }
     }
 
     @Test
@@ -6194,37 +6036,18 @@ class ExampleRobolectricTest {
 
         composeRule.setContent {
             LinePreviewTheme {
-                SettingsScreen(
+                PrivacyScreen(
                     uiState = MainUiState(
                         preferences = UserPreferences(
                             historyRetentionHours = 0,
                             maxRetainedMessages = 500,
                         ),
                     ),
-                    onToggleCaptureLine = {},
-                    onToggleCaptureLineWorks = {},
-                    onToggleCaptureGroups = {},
-                    onToggleStackedNotification = {},
-                    onToggleQuietPreview = {},
-                    onToggleOpenPreviewNotificationInApp = {},
-                    onToggleKeepOriginalNotification = {},
-                    onToggleReplaceOriginalNotification = {},
-                    onToggleReplaceWithSound = {},
-                    onChangeReplaceSoundMode = {},
-                    onPickSystemNotificationSound = {},
-                    onResetSystemNotificationSound = {},
-                    onRefreshCapturedSounds = {},
-                    onPreviewCurrentSound = {},
                     onHistoryRetentionChange = {},
                     onRetentionScopeChange = { _, _ -> },
                     onMaxRetainedMessagesChange = { savedMax = it },
                     onMaxRetainedMessagesScopeChange = { _, _ -> },
                     onPurgeExpiredNow = {},
-                    onThemeModeChange = {},
-                    onRequestNotificationAccess = {},
-                    onRequestPostNotification = {},
-                    onTriggerLineTestBurst = {},
-                    onTriggerWorksTestBurst = {},
                     onClearAllHistory = {},
                 )
             }
@@ -6298,16 +6121,46 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun settingsCustomRetentionAndUninstalledSourceDisabledBehavior() {
+    fun privacyCustomRetentionDialogSavesValue() {
         assertEquals("2 天 5 小時", formatRetentionLabel(53))
         var savedRetention = -1
+
+        composeRule.setContent {
+            LinePreviewTheme {
+                PrivacyScreen(
+                    uiState = MainUiState(
+                        preferences = UserPreferences(historyRetentionHours = 0),
+                    ),
+                    onHistoryRetentionChange = { savedRetention = it },
+                    onRetentionScopeChange = { _, _ -> },
+                    onMaxRetainedMessagesChange = {},
+                    onMaxRetainedMessagesScopeChange = { _, _ -> },
+                    onPurgeExpiredNow = {},
+                    onClearAllHistory = {},
+                )
+            }
+        }
+
+        // Open custom retention dialog and save 2 days 5 hours = 53 hours
+        // 保留時長改用下拉選單：先展開選單，再點選最後一個「自訂」選項
+        composeRule.onNodeWithTag("retention_dropdown").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("retention_dropdown_option_6").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("retention_days_input").performTextReplacement("2")
+        composeRule.onNodeWithTag("retention_hours_input").performTextReplacement("5")
+        composeRule.onNodeWithTag("retention_dialog_confirm").performClick()
+        assertEquals(53, savedRetention)
+    }
+
+    @Test
+    fun settingsAdvancedSectionHidesSourceSwitchesAndUninstalledSourceDisabled() {
         var lineToggled = false
 
         composeRule.setContent {
             LinePreviewTheme {
                 SettingsScreen(
                     uiState = MainUiState(
-                        preferences = UserPreferences(historyRetentionHours = 0),
                         permissionStatus = PermissionStatus(
                             isLineInstalled = false,
                             isLineWorksInstalled = true,
@@ -6327,34 +6180,22 @@ class ExampleRobolectricTest {
                     onResetSystemNotificationSound = {},
                     onRefreshCapturedSounds = {},
                     onPreviewCurrentSound = {},
-                    onHistoryRetentionChange = { savedRetention = it },
-                    onRetentionScopeChange = { _, _ -> },
-                    onMaxRetainedMessagesChange = {},
-                    onMaxRetainedMessagesScopeChange = { _, _ -> },
-                    onPurgeExpiredNow = {},
                     onThemeModeChange = {},
                     onRequestNotificationAccess = {},
                     onRequestPostNotification = {},
                     onTriggerLineTestBurst = {},
                     onTriggerWorksTestBurst = {},
-                    onClearAllHistory = {},
                 )
             }
         }
 
-        // Open custom retention dialog and save 2 days 5 hours = 53 hours
-        // 保留時長改用下拉選單：先展開選單，再點選最後一個「自訂」選項
-        composeRule.onNodeWithTag("retention_dropdown").performScrollTo().performClick()
+        // 「進階」摺疊區預設收起：來源開關不應顯示
+        composeRule.onNodeWithTag("settings_lazy_column").performScrollToIndex(3)
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("retention_dropdown_option_6").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("retention_days_input").performTextReplacement("2")
-        composeRule.onNodeWithTag("retention_hours_input").performTextReplacement("5")
-        composeRule.onNodeWithTag("retention_dialog_confirm").performClick()
-        assertEquals(53, savedRetention)
+        composeRule.onNodeWithTag("switch_capture_line").assertDoesNotExist()
 
-        // Scroll LazyColumn to item 2 ("擷取來源與通知列預覽")
-        composeRule.onNodeWithTag("settings_lazy_column").performScrollToIndex(2)
+        // 展開「進階」後才顯示來源開關
+        composeRule.onNodeWithTag("advanced_section_toggle").performClick()
         composeRule.waitForIdle()
 
         // Uninstalled LINE switch must be disabled; installed LINE WORKS switch must be enabled
@@ -6679,23 +6520,17 @@ class ExampleRobolectricTest {
                     onResetSystemNotificationSound = {},
                     onRefreshCapturedSounds = {},
                     onPreviewCurrentSound = {},
-                    onHistoryRetentionChange = {},
-                    onRetentionScopeChange = { _, _ -> },
-                    onMaxRetainedMessagesChange = {},
-                    onMaxRetainedMessagesScopeChange = { _, _ -> },
                     onThemeModeChange = {},
-                    onPurgeExpiredNow = {},
                     onRequestNotificationAccess = {},
                     onRequestPostNotification = {},
                     onTriggerLineTestBurst = {},
                     onTriggerWorksTestBurst = {},
-                    onClearAllHistory = {},
                 )
             }
         }
 
         // The test buttons live in the last card of the settings LazyColumn.
-        composeRule.onNodeWithTag("settings_lazy_column").performScrollToIndex(4)
+        composeRule.onNodeWithTag("settings_lazy_column").performScrollToIndex(6)
         composeRule.waitForIdle()
 
         val lineBounds = composeRule.onNodeWithTag("test_line_burst_button").fetchSemanticsNode().boundsInRoot
@@ -6729,17 +6564,11 @@ class ExampleRobolectricTest {
                     onResetSystemNotificationSound = {},
                     onRefreshCapturedSounds = {},
                     onPreviewCurrentSound = {},
-                    onHistoryRetentionChange = {},
-                    onRetentionScopeChange = { _, _ -> },
-                    onMaxRetainedMessagesChange = {},
-                    onMaxRetainedMessagesScopeChange = { _, _ -> },
-                    onPurgeExpiredNow = {},
                     onThemeModeChange = {},
                     onRequestNotificationAccess = {},
                     onRequestPostNotification = {},
                     onTriggerLineTestBurst = {},
                     onTriggerWorksTestBurst = {},
-                    onClearAllHistory = {},
                 )
             }
         }
@@ -6777,17 +6606,11 @@ class ExampleRobolectricTest {
                     onResetSystemNotificationSound = {},
                     onRefreshCapturedSounds = {},
                     onPreviewCurrentSound = {},
-                    onHistoryRetentionChange = {},
-                    onRetentionScopeChange = { _, _ -> },
-                    onMaxRetainedMessagesChange = {},
-                    onMaxRetainedMessagesScopeChange = { _, _ -> },
-                    onPurgeExpiredNow = {},
                     onThemeModeChange = {},
                     onRequestNotificationAccess = {},
                     onRequestPostNotification = {},
                     onTriggerLineTestBurst = {},
                     onTriggerWorksTestBurst = {},
-                    onClearAllHistory = {},
                 )
             }
         }

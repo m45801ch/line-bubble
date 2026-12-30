@@ -392,17 +392,15 @@ class MessageNotificationListenerService : NotificationListenerService() {
                             prefs.replaceOriginalNotification && !prefs.keepOriginalNotification -> !prefs.replaceWithSoundEnabled
                             else -> prefs.quietPreviewEnabled
                         }
-                        val chatSoundControl = app.messageRepository.getChatControl(conversationKey)
-                        val alertConfig = app.previewNotificationManager.resolvePreviewAlert(
-                            source = extracted.source,
-                            prefs = prefs,
-                            baseQuiet = useQuiet,
-                            chatControl = chatSoundControl,
-                        )
+                        val alertSoundUri = if (!useQuiet) {
+                            app.previewNotificationManager.resolveAlertSoundUri(extracted.source, prefs)
+                        } else {
+                            null
+                        }
                         stackedPosted = app.previewNotificationManager.postOrUpdatePreview(
                             conversationKey = conversationKey,
-                            quietPreview = alertConfig.quiet,
-                            alertSoundUri = alertConfig.soundUri,
+                            quietPreview = useQuiet,
+                            alertSoundUri = alertSoundUri,
                             openInApp = prefs.openPreviewNotificationInApp,
                         )
                     }
