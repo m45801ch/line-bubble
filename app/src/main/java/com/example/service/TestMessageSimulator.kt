@@ -83,15 +83,27 @@ class TestMessageSimulator(
                 prefs.replaceOriginalNotification && !prefs.keepOriginalNotification -> !prefs.replaceWithSoundEnabled
                 else -> prefs.quietPreviewEnabled
             }
-            val alertSoundUri = if (!useQuiet) {
-                previewNotificationManager.resolveAlertSoundUri(source, prefs)
-            } else {
-                null
+            val alertConfig = runCatching {
+                previewNotificationManager.resolvePreviewAlert(
+                    source = source,
+                    prefs = prefs,
+                    baseQuiet = useQuiet,
+                    chatControl = messageRepository.getChatControl(key),
+                )
+            }.getOrElse {
+                PreviewNotificationManager.PreviewAlertConfig(
+                    quiet = useQuiet,
+                    soundUri = if (!useQuiet) {
+                        previewNotificationManager.resolveAlertSoundUri(source, prefs)
+                    } else {
+                        null
+                    },
+                )
             }
             previewNotificationManager.postOrUpdatePreview(
                 conversationKey = key,
-                quietPreview = useQuiet,
-                alertSoundUri = alertSoundUri,
+                quietPreview = alertConfig.quiet,
+                alertSoundUri = alertConfig.soundUri,
                 openInApp = prefs.openPreviewNotificationInApp,
             )
         }
@@ -158,15 +170,27 @@ class TestMessageSimulator(
                 prefs.replaceOriginalNotification && !prefs.keepOriginalNotification -> !prefs.replaceWithSoundEnabled
                 else -> prefs.quietPreviewEnabled
             }
-            val alertSoundUri = if (!useQuiet) {
-                previewNotificationManager.resolveAlertSoundUri(source, prefs)
-            } else {
-                null
+            val alertConfig = runCatching {
+                previewNotificationManager.resolvePreviewAlert(
+                    source = source,
+                    prefs = prefs,
+                    baseQuiet = useQuiet,
+                    chatControl = messageRepository.getChatControl(key),
+                )
+            }.getOrElse {
+                PreviewNotificationManager.PreviewAlertConfig(
+                    quiet = useQuiet,
+                    soundUri = if (!useQuiet) {
+                        previewNotificationManager.resolveAlertSoundUri(source, prefs)
+                    } else {
+                        null
+                    },
+                )
             }
             previewNotificationManager.postOrUpdatePreview(
                 conversationKey = key,
-                quietPreview = useQuiet,
-                alertSoundUri = alertSoundUri,
+                quietPreview = alertConfig.quiet,
+                alertSoundUri = alertConfig.soundUri,
                 openInApp = prefs.openPreviewNotificationInApp,
             )
         }

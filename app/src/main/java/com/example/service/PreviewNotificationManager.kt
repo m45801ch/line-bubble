@@ -20,6 +20,8 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.AppSource
 import com.example.data.AvatarStore
+import com.example.data.ChatControlEntity
+import com.example.data.ChatSoundMode
 import com.example.data.MessageRepository
 import com.example.data.PendingIntentStore
 import com.example.data.ReplaceSoundMode
@@ -46,9 +48,15 @@ class PreviewNotificationManager(
     private val selfCancelledPreviewIds =
         java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
 
+    data class PreviewAlertConfig(
+        val quiet: Boolean,
+        val soundUri: Uri?,
+    )
+
     fun ensureChannels(
         lineAlertSoundUri: Uri? = null,
         worksAlertSoundUri: Uri? = null,
+        preservedSoundUris: Set<Uri> = emptySet(),
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -60,17 +68,27 @@ class PreviewNotificationManager(
 
         val lineDynamicId = resolveAlertChannelId(AppSource.LINE, lineAlertSoundUri)
         val worksDynamicId = resolveAlertChannelId(AppSource.LINE_WORKS, worksAlertSoundUri)
+        // 保留全域自訂提示音與各對話個別自訂提示音仍在使用的動態管道，
+        // 避免設定某個對話的提示音時，把其他對話正在使用的管道刪掉。
+        val preservedLineIds = preservedSoundUris
+            .map { resolveAlertChannelId(AppSource.LINE, it) }
+            .toSet() + lineDynamicId
+        val preservedWorksIds = preservedSoundUris
+            .map { resolveAlertChannelId(AppSource.LINE_WORKS, it) }
+            .toSet() + worksDynamicId
 
-        // Clean up stale custom alert channels so system notification settings stay tidy
-        manager.notificationChannels
-            .map { it.id }
-            .filter { id ->
-                (id.startsWith(PREFIX_LINE_ALERT_CUSTOM) && id != lineDynamicId) ||
-                    (id.startsWith(PREFIX_WORKS_ALERT_CUSTOM) && id != worksDynamicId)
-            }
-            .forEach { oldId ->
-                manager.deleteNotificationChannel(oldId)
-            }
+        // Clean up stale custom alert channels so system notification settings stay tidy.
+        runCatching {
+            manager.notificationChannels
+                .map { it.id }
+                .filter { id ->
+                    (id.startsWith(PREFIX_LINE_ALERT_CUSTOM) && id !in preservedLineIds) ||
+                        (id.startsWith(PREFIX_WORKS_ALERT_CUSTOM) && id !in preservedWorksIds)
+                }
+                .forEach { oldId ->
+                    manager.deleteNotificationChannel(oldId)
+                }
+        }
 
         val channels = buildList {
             add(
@@ -153,6 +171,70 @@ class PreviewNotificationManager(
         manager.createNotificationChannels(channels)
     }
 
+    /**
+     * 解析某個對話實際要使用的提示音設定。
+     *
+     * 個別聊天提示音只在「替換原始通知」開啟且「保留 LINE 原始通知」關閉時生效；
+     * 全域關閉替換提示音（baseQuiet = true）時仍維持靜音。
+     */
+    fun resolvePreviewAlert(
+        source: AppSource,
+        prefs: UserPreferences,
+        baseQuiet: Boolean,
+        chatControl: ChatControlEntity? = null,
+    ): PreviewAlertConfig {
+        val replaceOnly = prefs.replaceOriginalNotification && !prefs.keepOriginalNotification
+        if (replaceOnly && chatControl != null) {
+            when (chatControl.soundMode) {
+                ChatSoundMode.SILENT -> return PreviewAlertConfig(quiet = true, soundUri = null)
+                ChatSoundMode.CUSTOM -> {
+                    val customUri = chatControl.customSoundUri
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    if (customUri != null) {
+                        return if (baseQuiet) {
+                            PreviewAlertConfig(quiet = true, soundUri = null)
+                        } else {
+                            PreviewAlertConfig(quiet = false, soundUri = customUri)
+                        }
+                    }
+                }
+                ChatSoundMode.FOLLOW_GLOBAL -> Unit
+            }
+        }
+        return if (baseQuiet) {
+            PreviewAlertConfig(quiet = true, soundUri = null)
+        } else {
+            PreviewAlertConfig(quiet = false, soundUri = resolveAlertSoundUri(source, prefs))
+        }
+    }
+
+    /**
+     * 重新建立通知管道，並保留所有對話個別自訂提示音正在使用的管道。
+     */
+    suspend fun refreshChannelsForPreferences(prefs: UserPreferences) {
+        val preservedSoundUris = runCatching { collectCustomSoundUris() }.getOrDefault(emptySet())
+        runCatching {
+            ensureChannels(
+                lineAlertSoundUri = resolveAlertSoundUri(AppSource.LINE, prefs),
+                worksAlertSoundUri = resolveAlertSoundUri(AppSource.LINE_WORKS, prefs),
+                preservedSoundUris = preservedSoundUris,
+            )
+        }
+    }
+
+    /** 收集所有對話個別設定的自訂提示音 URI（失敗時回傳空集合，不影響通知流程）。 */
+    suspend fun collectCustomSoundUris(): Set<Uri> =
+        runCatching {
+            messageRepository.getAllChatControls()
+                .mapNotNull { control ->
+                    control.customSoundUri
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                }
+                .toSet()
+        }.getOrDefault(emptySet())
+
     fun resolveAlertSoundUri(source: AppSource, prefs: UserPreferences): Uri? {
         val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         val systemUri = prefs.customSystemSoundUri?.takeIf { it.isNotBlank() }?.let {
@@ -189,13 +271,19 @@ class PreviewNotificationManager(
 
         val latest = recentMessages.last()
         val source = latest.source
+        // 保留各對話個別自訂提示音使用的動態管道；任何錯誤都不可影響通知張貼。
+        val preservedSoundUris = collectCustomSoundUris()
         if (!quietPreview) {
             when (source) {
-                AppSource.LINE -> ensureChannels(lineAlertSoundUri = alertSoundUri)
-                AppSource.LINE_WORKS -> ensureChannels(worksAlertSoundUri = alertSoundUri)
+                AppSource.LINE -> runCatching {
+                    ensureChannels(lineAlertSoundUri = alertSoundUri, preservedSoundUris = preservedSoundUris)
+                }
+                AppSource.LINE_WORKS -> runCatching {
+                    ensureChannels(worksAlertSoundUri = alertSoundUri, preservedSoundUris = preservedSoundUris)
+                }
             }
         } else {
-            ensureChannels()
+            runCatching { ensureChannels(preservedSoundUris = preservedSoundUris) }
         }
         val requestedChannelId = resolveChannelId(source, quietPreview, alertSoundUri)
         val channelId = if (isChannelBlocked(requestedChannelId)) {
